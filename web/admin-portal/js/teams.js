@@ -768,6 +768,7 @@ function initTeamsPage() {
     deleteCancelId: "btnCancelTeamDelete",
 
     editHandlerName: "openEditTeam",
+    editHandler: openEditTeam,
     deleteHandlerName: "openDeleteTeam",
     addHandler: openAddTeam,
 
@@ -843,13 +844,9 @@ function initTeamsPage() {
         if (el) el.value = "";
       });
 
-
       document.getElementById("team-active").checked = true;
       window.currentTeamIsExternal = false;
       applyTeamMascotRules();
-
-      // Re-wire toggles after clearing
-      wireAssistantCoachLoginToggles();
     },
 
     // -------------------------------------------------------
@@ -1008,7 +1005,8 @@ async function openAddTeam() {
   applyTeamMascotRules();
 
   document.getElementById("teamModalTitle").textContent = "Add Team";
-  document.getElementById("teamModalOverlay").classList.add("active");
+  modalOverlay.classList.remove("hidden");
+  modalOverlay.classList.add("active");
 
   updateAccessCodeGeneratorState();
 }
@@ -1030,7 +1028,8 @@ async function openEditTeam(id) {
     AdminPage.config.populateForm(team);
 
     document.getElementById("teamModalTitle").textContent = "Edit Team";
-    document.getElementById("teamModalOverlay").classList.add("active");
+    modalOverlay.classList.remove("hidden");
+    modalOverlay.classList.add("active");
     updateAccessCodeGeneratorState();
   } catch (err) {
     console.error("Failed to load team:", err);

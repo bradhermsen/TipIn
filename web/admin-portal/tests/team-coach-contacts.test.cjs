@@ -6,8 +6,17 @@ const vm = require("node:vm");
 
 function harness({ external, editing, failSave = false }) {
   const calls = [];
+  const classes = new Set(["hidden"]);
   const nodes = {
     teamsGroupedList: {},
+    teamModalOverlay: {
+      dataset: {},
+      classList: {
+        add: value => classes.add(value),
+        remove: value => classes.delete(value),
+      },
+    },
+    teamModalTitle: {},
     "team-org": { value: "org", addEventListener() {} },
     "team-type": { value: "Girls" },
     "team-head-coach": { value: "Head Coach" },
@@ -38,6 +47,9 @@ function harness({ external, editing, failSave = false }) {
       addEventListener() {},
     },
     console,
+    alert: message => assert.fail(message),
+    ConferenceDistrictApi: { getAll: async () => [] },
+    SectionRegionApi: { getAll: async () => [] },
     Auth: { canManageTeams: () => true, canGenerateAccessCodes: () => false },
     AdminPage: {
       editingId: editing ? "existing-team" : null,
@@ -46,6 +58,10 @@ function harness({ external, editing, failSave = false }) {
       loadData: () => calls.push(["reload"]),
     },
     TeamApi: {
+      getById: async id => ({
+        teamId: id, organizationId: "org", seasonId: "season",
+        teamType: "Girls", name: "Test team", headCoachName: "Listed Coach",
+      }),
       update: async (id, body) => {
         calls.push(["update", id, body]);
         if (failSave) throw Error("Team save failed");
@@ -59,7 +75,7 @@ function harness({ external, editing, failSave = false }) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "js", "teams.js"), "utf8"), context);
   vm.runInContext(`teamOrganizationState.byId.set("org", { organizationType: "${external ? "External" : "Managed"}" });`, context);
   context.initTeamsPage();
-  return { context, calls };
+  return { context, calls, nodes, classes };
 }
 
 for (const external of [false, true]) {
@@ -86,4 +102,23 @@ test("failed team writes report the error without changing coach access or closi
   const { context, calls } = harness({ editing: true, failSave: true });
   await assert.rejects(() => context.saveTeam(), /Team save failed/);
   assert.deepEqual(calls.map(call => call[0]), ["update", "error"]);
+});
+
+test("the Teams modal opens for add and edit without the removed login controls", async () => {
+  const { context, nodes, classes } = harness({});
+  await context.AdminPage.config.addHandler();
+  assert.equal(nodes.teamModalTitle.textContent, "Add Team");
+  assert.equal(classes.has("active"), true);
+  assert.equal(classes.has("hidden"), false);
+  assert.equal(nodes["team-head-coach"].value, "");
+
+  classes.delete("active");
+  classes.add("hidden");
+  assert.equal(context.AdminPage.config.editHandler, context.openEditTeam);
+  await context.AdminPage.config.editHandler("existing-team");
+  assert.equal(nodes.teamModalTitle.textContent, "Edit Team");
+  assert.equal(classes.has("active"), true);
+  assert.equal(classes.has("hidden"), false);
+  assert.equal(nodes.teamModalOverlay.dataset.teamId, "existing-team");
+  assert.equal(nodes["team-head-coach"].value, "Listed Coach");
 });
