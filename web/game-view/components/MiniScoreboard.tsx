@@ -20,6 +20,17 @@ interface Props {
   isInProgress?: boolean;
 }
 
+export function GameManagementNotice({ isTipInManaged }: { isTipInManaged?: boolean }) {
+  if (isTipInManaged !== false) return null;
+
+  return (
+    <div className="game-view-unmanaged-notice">
+      <strong>Not managed by TipIn Scoring</strong>
+      <p>Live scores and statistics are not updated by TipIn for this game.</p>
+    </div>
+  );
+}
+
 export function MiniScoreboard({
   homeTeam,
   awayTeam,
@@ -63,9 +74,11 @@ export function MiniScoreboard({
   return (
     <section className="game-view-scoreboard-card" aria-label="Mini Scoreboard">
       <div className="game-view-mini-statusbar">
-        <span className="game-view-mini-status-dot" aria-hidden="true">
-          •
-        </span>
+        {isInProgress ? (
+          <span className="game-view-mini-status-dot" aria-hidden="true">
+            •
+          </span>
+        ) : null}
         {periodText ? (
           <span className="game-view-mini-period-token">{periodText}</span>
         ) : null}

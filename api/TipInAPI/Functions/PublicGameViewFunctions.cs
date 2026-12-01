@@ -172,6 +172,7 @@ namespace TipInAPI.Functions
                 game.AwayTeamName,
                 game.GameDateTime,
                 game.Status,
+                game.IsTipInManaged,
                 game.PeriodLengthMinutes,
                 game.ArenaName,
                 game.RinkName,
