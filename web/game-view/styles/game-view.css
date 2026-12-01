@@ -1310,6 +1310,20 @@ body,
   padding: 0;
 }
 
+.game-view-unmanaged-notice {
+  background: #102744;
+  border: 1px solid #2e5a8f;
+  border-radius: 8px;
+  color: #e7f0ff;
+  font-size: 0.85rem;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+.game-view-unmanaged-notice p {
+  margin: 4px 0 0;
+}
+
 .game-view-mini-statusbar {
   align-items: center;
   display: flex;

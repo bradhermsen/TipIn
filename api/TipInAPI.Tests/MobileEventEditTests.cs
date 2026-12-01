@@ -11,7 +11,9 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Context.Features;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.DependencyInjection;
+using TipInAPI.DTOs;
 using TipInAPI.Functions;
+using TipInAPI.Models;
 using TipInAPI.Services;
 using Xunit;
 
@@ -19,6 +21,23 @@ namespace TipInAPI.Tests
 {
     public class MobileEventEditTests
     {
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task PublicGameDetailReturnsManagementStatus(bool isTipInManaged)
+        {
+            using var services = CreateServices();
+            var game = new GameDetailDto { GameId = Guid.NewGuid(), IsTipInManaged = isTipInManaged };
+            var publicView = new PublicGameViewFunctions(
+                null!, null!, new EmptyTeamsService(), new DetailGameService(game), null!, null!);
+
+            var response = await publicView.GetGameById(new TestRequest(new TestContext(services)), game.GameId);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            response.Body.Position = 0;
+            using var json = await JsonDocument.ParseAsync(response.Body);
+            Assert.Equal(isTipInManaged, json.RootElement.GetProperty("isTipInManaged").GetBoolean());
+        }
+
         [Theory]
         [InlineData("Penalty", false)]
         [InlineData("Penalty", true)]
@@ -172,6 +191,29 @@ namespace TipInAPI.Tests
             await JsonSerializer.SerializeAsync(request.Body, body);
             request.Body.Position = 0;
             return request;
+        }
+
+        private sealed class DetailGameService : IGameService
+        {
+            private readonly GameDetailDto _game;
+            public DetailGameService(GameDetailDto game) { _game = game; }
+            public Task<GameDetailDto?> GetByIdAsync(Guid id) => Task.FromResult<GameDetailDto?>(_game);
+            public Task<IEnumerable<GameListItemDto>> GetAllAsync() => throw new NotSupportedException();
+            public Task<IEnumerable<PublicGameViewGameDto>> GetGameViewGamesAsync(Guid? seasonId, Guid? organizationId, Guid? teamId, string? teamType) => throw new NotSupportedException();
+            public Task CreateAsync(GameCreateUpdateDto dto) => throw new NotSupportedException();
+            public Task UpdateAsync(Guid id, GameCreateUpdateDto dto) => throw new NotSupportedException();
+            public Task DeleteAsync(Guid id) => throw new NotSupportedException();
+        }
+
+        private sealed class EmptyTeamsService : ITeamsService
+        {
+            public Task<IEnumerable<TeamsListItemDto>> GetAllAsync(Guid? seasonId = null) =>
+                Task.FromResult<IEnumerable<TeamsListItemDto>>(Array.Empty<TeamsListItemDto>());
+            public Task<TeamDetailDto?> GetByIdAsync(Guid id) => throw new NotSupportedException();
+            public Task<Guid> CreateAsync(TeamCreateUpdateDto dto) => throw new NotSupportedException();
+            public Task UpdateAsync(Guid id, TeamCreateUpdateDto dto) => throw new NotSupportedException();
+            public Task DeleteAsync(Guid id) => throw new NotSupportedException();
+            public Task<IEnumerable<Team>> GetTeamsByOrganizationAsync(Guid organizationId) => throw new NotSupportedException();
         }
 
         private static ServiceProvider CreateServices()

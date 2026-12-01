@@ -173,6 +173,7 @@ function normalizeGameDetail(payload: unknown): ApiGameDetail {
 
   return {
     gameId: pickString(obj, "gameId", "GameId"),
+    isTipInManaged: pickOptionalBoolean(obj, "isTipInManaged", "IsTipInManaged"),
     homeTeamId: pickString(obj, "homeTeamId", "HomeTeamId"),
     homeTeamName: pickString(obj, "homeTeamName", "HomeTeamName"),
     awayTeamId: pickString(obj, "awayTeamId", "AwayTeamId"),

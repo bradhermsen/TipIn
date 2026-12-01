@@ -3,7 +3,7 @@ import { EventFeed } from "../components/EventFeed";
 import { GameViewBrand } from "../components/GameViewBrand";
 import { GameViewFooter } from "../components/GameViewFooter";
 import { GameManagerPromoLink } from "../components/GameManagerPromoLink";
-import { MiniScoreboard } from "../components/MiniScoreboard";
+import { GameManagementNotice, MiniScoreboard } from "../components/MiniScoreboard";
 import { RosterTabs, type RosterPlayerRow } from "../components/RosterTabs";
 import type { GameEventRow } from "../components/EventFeed";
 import {
@@ -19,9 +19,8 @@ import type {
   ApiGameSummaryReport,
   ApiTeamCoach,
 } from "../types/gameView";
+import { getScoreboardStatus, isFinalStatus } from "../services/scoreboardStatus";
 import "../styles/game-view.css";
-
-const FINAL_STATUS_KEYS = new Set(["final", "completed", "closed"]);
 
 type GameDetailStaticData = {
   teams: Awaited<ReturnType<typeof getTeams>>;
@@ -77,38 +76,6 @@ function withMascot(teamName: string, mascot?: string | null): string {
   return `${base} ${mascotText}`;
 }
 
-function toPeriodToken(period?: number): string {
-  if (!period || period <= 0) return "";
-  if (period >= 4) return "OT";
-  if (period === 1) return "1ST";
-  if (period === 2) return "2ND";
-  if (period === 3) return "3RD";
-  return `${period}TH`;
-}
-
-function inferCurrentPeriodFromStatus(statusRaw: string): number | undefined {
-  const value = String(statusRaw || "").toLowerCase();
-  if (!value) return undefined;
-
-  if (value.includes("ot") || value.includes("overtime")) {
-    return 4;
-  }
-
-  const periodTokenMatch = value.match(/\b(?:p|period)\s*([1-3])\b/i);
-  if (periodTokenMatch) {
-    const period = Number(periodTokenMatch[1]);
-    if (period >= 1 && period <= 3) return period;
-  }
-
-  const ordinalMatch = value.match(/\b([1-3])(st|nd|rd)\b/i);
-  if (ordinalMatch) {
-    const period = Number(ordinalMatch[1]);
-    if (period >= 1 && period <= 3) return period;
-  }
-
-  return undefined;
-}
-
 function buildScoreFromSummary(
   summary: ApiGameSummary | null,
   homeTeamName: string,
@@ -128,13 +95,6 @@ function buildScoreFromSummary(
   }
 
   return { homeScore, awayScore };
-}
-
-function isFinalStatus(status?: string): boolean {
-  const key = String(status || "")
-    .trim()
-    .toLowerCase();
-  return FINAL_STATUS_KEYS.has(key);
 }
 
 function formatNumberAndName(
@@ -159,10 +119,11 @@ export function GameDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [gameTitle, setGameTitle] = useState("");
-  const [periodLabel, setPeriodLabel] = useState("Period -");
+  const [periodLabel, setPeriodLabel] = useState("");
   const [statusLabel, setStatusLabel] = useState("Scheduled");
   const [modeLabel, setModeLabel] = useState("");
   const [isInProgress, setIsInProgress] = useState(false);
+  const [isTipInManaged, setIsTipInManaged] = useState<boolean | undefined>(undefined);
   const [homeTeamName, setHomeTeamName] = useState("Home");
   const [awayTeamName, setAwayTeamName] = useState("Away");
   const [homeTeamDisplayName, setHomeTeamDisplayName] = useState("Home");
@@ -254,6 +215,7 @@ export function GameDetailScreen() {
 
         if (cancelled) return;
 
+        setIsTipInManaged(game.isTipInManaged);
         const nextHomeName = String(game.homeTeamName || "Home");
         const nextAwayName = String(game.awayTeamName || "Away");
         setHomeTeamName(nextHomeName);
@@ -292,64 +254,11 @@ export function GameDetailScreen() {
             : `${nextAwayDisplay} at ${nextHomeDisplay}`,
         );
 
-        const periodCandidates = [
-          ...(summary?.goals?.map((goal) => Number(goal.period)) || []),
-          ...(summary?.penalties?.map((penalty) => Number(penalty.period)) ||
-            []),
-        ].filter((period) => Number.isFinite(period) && period > 0);
-        const maxPeriodFromEvents = periodCandidates.length
-          ? Math.max(...periodCandidates)
-          : undefined;
-        const maxPeriodFromShots = [
-          summary?.homeShotsP1,
-          summary?.awayShotsP1,
-          summary?.homeShotsP2,
-          summary?.awayShotsP2,
-          summary?.homeShotsP3,
-          summary?.awayShotsP3,
-        ].some((value) => typeof value === "number")
-          ? [
-              typeof summary?.homeShotsP3 === "number" ||
-              typeof summary?.awayShotsP3 === "number"
-                ? 3
-                : 0,
-              typeof summary?.homeShotsP2 === "number" ||
-              typeof summary?.awayShotsP2 === "number"
-                ? 2
-                : 0,
-              typeof summary?.homeShotsP1 === "number" ||
-              typeof summary?.awayShotsP1 === "number"
-                ? 1
-                : 0,
-            ].find((period) => period > 0)
-          : undefined;
-
-        const statusRaw = String(game.status || "SCHEDULED");
-        const statusKey = statusRaw.toLowerCase();
-        const isIntermission = statusKey.includes("intermission");
-        const isInProgress =
-          statusKey.includes("in progress") ||
-          statusKey.includes("in_progress") ||
-          statusKey.includes("live") ||
-          statusKey.includes("ongoing");
-        setIsInProgress(isInProgress);
-        setStatusLabel(
-          isIntermission
-            ? "Intermission"
-            : isInProgress
-              ? "In Progress"
-              : statusRaw,
-        );
-
-        const currentFromStatus = inferCurrentPeriodFromStatus(statusRaw);
-        const resolvedCurrentPeriod =
-          summary?.currentPeriod ||
-          currentFromStatus ||
-          maxPeriodFromShots ||
-          maxPeriodFromEvents ||
-          (isInProgress ? 1 : undefined);
-        setCurrentPeriodNumber(resolvedCurrentPeriod);
-        setPeriodLabel(toPeriodToken(resolvedCurrentPeriod));
+        const scoreboardStatus = getScoreboardStatus(game.status, summary);
+        setIsInProgress(scoreboardStatus.isInProgress);
+        setStatusLabel(scoreboardStatus.statusLabel);
+        setCurrentPeriodNumber(scoreboardStatus.currentPeriodNumber);
+        setPeriodLabel(scoreboardStatus.periodLabel);
         setModeLabel(summary?.gameMode === "basic"
           ? "Basic Mode - Clock not tracked"
           : summary?.gameMode === "clock" ? "Clock Mode"
@@ -522,6 +431,7 @@ export function GameDetailScreen() {
       ) : (
         <>
           <section className="game-view-section">
+            <GameManagementNotice isTipInManaged={isTipInManaged} />
             <MiniScoreboard
               awayTeam={awayTeamDisplayName}
               homeTeam={homeTeamDisplayName}

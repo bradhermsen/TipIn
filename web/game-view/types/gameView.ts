@@ -106,6 +106,7 @@ export interface ApiGameListItem {
 
 export interface ApiGameDetail {
   gameId: string;
+  isTipInManaged?: boolean;
   homeTeamId: string;
   homeTeamName: string;
   awayTeamId: string;
