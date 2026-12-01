@@ -173,6 +173,7 @@ window.PageContentRegistry.teamsModals = () => `
         <!-- COACHING STAFF -->
         <div class="full-width-section">
           <h3 class="section-header">Coaching Staff</h3>
+          <p>Saving staff details does not change login access. Use Coach Access to invite coaches or manage access. The Head Coach email is used for automatic invitations and reminders when enabled.</p>
 
           <!-- HEAD COACH -->
           <div class="two-col">
@@ -202,12 +203,6 @@ window.PageContentRegistry.teamsModals = () => `
                 <input id="team-asst${i}-email" type="email" class="nf-input" />
               </div>
 
-              <div class="full-width">
-                <label class="checkbox-inline">
-                  <input type="checkbox" id="team-asst${i}-has-login" disabled />
-                  Create Login
-                </label>
-              </div>
             </div>
           `,
             )

@@ -768,6 +768,7 @@ function initTeamsPage() {
     deleteCancelId: "btnCancelTeamDelete",
 
     editHandlerName: "openEditTeam",
+    editHandler: openEditTeam,
     deleteHandlerName: "openDeleteTeam",
     addHandler: openAddTeam,
 
@@ -784,7 +785,6 @@ function initTeamsPage() {
     loadDropdowns: async () => {
       await loadAllTeamDropdowns();
       wireTeamFilterEvents();
-      wireAssistantCoachLoginToggles();
       wireTeamAbbreviation();
 
       if (window.orgIdFromUrl) {
@@ -844,25 +844,9 @@ function initTeamsPage() {
         if (el) el.value = "";
       });
 
-      [
-        "team-asst1-has-login",
-        "team-asst2-has-login",
-        "team-asst3-has-login",
-        "team-asst4-has-login",
-      ].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.checked = false;
-          el.disabled = true;
-        }
-      });
-
       document.getElementById("team-active").checked = true;
       window.currentTeamIsExternal = false;
       applyTeamMascotRules();
-
-      // Re-wire toggles after clearing
-      wireAssistantCoachLoginToggles();
     },
 
     // -------------------------------------------------------
@@ -934,43 +918,6 @@ function initTeamsPage() {
         getAccessCodeSuffix(team.statManagerCode);
       window.currentTeamIsExternal = !!team.isExternal;
       applyTeamMascotRules();
-
-      const togglePairs = [
-        {
-          email: "team-asst1-email",
-          toggle: "team-asst1-has-login",
-          value: team.assistantCoach1HasLogin,
-        },
-        {
-          email: "team-asst2-email",
-          toggle: "team-asst2-has-login",
-          value: team.assistantCoach2HasLogin,
-        },
-        {
-          email: "team-asst3-email",
-          toggle: "team-asst3-has-login",
-          value: team.assistantCoach3HasLogin,
-        },
-        {
-          email: "team-asst4-email",
-          toggle: "team-asst4-has-login",
-          value: team.assistantCoach4HasLogin,
-        },
-      ];
-
-      togglePairs.forEach(({ email, toggle, value }) => {
-        const emailEl = document.getElementById(email);
-        const toggleEl = document.getElementById(toggle);
-
-        if (!emailEl || !toggleEl) return;
-
-        const hasEmail = emailEl.value.trim().length > 0;
-        toggleEl.disabled = !hasEmail;
-        toggleEl.checked = hasEmail ? !!value : false;
-      });
-
-      // Re-wire toggles after populating
-      wireAssistantCoachLoginToggles();
     },
 
     // -------------------------------------------------------
@@ -1013,15 +960,6 @@ function initTeamsPage() {
         assistantCoach3Email: document.getElementById("team-asst3-email").value,
         assistantCoach4Email: document.getElementById("team-asst4-email").value,
 
-        assistantCoach1HasLogin: document.getElementById("team-asst1-has-login")
-          .checked && !inferredExternal,
-        assistantCoach2HasLogin: document.getElementById("team-asst2-has-login")
-          .checked && !inferredExternal,
-        assistantCoach3HasLogin: document.getElementById("team-asst3-has-login")
-          .checked && !inferredExternal,
-        assistantCoach4HasLogin: document.getElementById("team-asst4-has-login")
-          .checked && !inferredExternal,
-
         notes: document.getElementById("team-notes").value,
         gameManagerCode: getAccessCodeSuffix(document.getElementById("team-score-code").value),
         statManagerCode: getAccessCodeSuffix(document.getElementById("team-stat-code").value),
@@ -1041,101 +979,12 @@ function initTeamsPage() {
     teamOrg.addEventListener("change", () => {
       applyTeamMascotRules();
       updateAccessCodeGeneratorState();
-      wireAssistantCoachLoginToggles();
       populateTeamConferenceDropdown();
       populateTeamSectionDropdown();
     });
   }
 
   updateAccessCodeGeneratorState();
-}
-
-// =========================================================
-// ASSISTANT COACH LOGIN TOGGLE LOGIC
-// =========================================================
-function wireAssistantCoachLoginToggles() {
-  const pairs = [
-    { email: "team-asst1-email", toggle: "team-asst1-has-login" },
-    { email: "team-asst2-email", toggle: "team-asst2-has-login" },
-    { email: "team-asst3-email", toggle: "team-asst3-has-login" },
-    { email: "team-asst4-email", toggle: "team-asst4-has-login" },
-  ];
-
-  pairs.forEach(({ email, toggle }) => {
-    const emailEl = document.getElementById(email);
-    const toggleEl = document.getElementById(toggle);
-
-    if (!emailEl || !toggleEl) return;
-
-    const update = () => {
-      const hasEmail = emailEl.value.trim().length > 0;
-      const orgId = document.getElementById("team-org")?.value || "";
-      const isExternal = orgId
-        ? isExternalOrganizationById(orgId)
-        : !!window.currentTeamIsExternal;
-      toggleEl.disabled = !hasEmail || isExternal;
-      toggleEl.title = isExternal
-        ? "Save external coach contact details here. Coach roster access is granted through invitations, not this login switch."
-        : "";
-      if (!hasEmail || isExternal) toggleEl.checked = false;
-    };
-
-    emailEl.oninput = update;
-    update();
-  });
-}
-
-// =========================================================
-// USER CREATION + TEAM ASSIGNMENT (FIXED VERSION)
-// =========================================================
-function generatePassword() {
-  return "Temp1234!";
-}
-
-async function ensureCoachUser(name, email, orgId, teamId) {
-if (!email || email.trim() === "") {
-return;
-  }
-
-  const parts = (name || "").trim().split(" ");
-  const firstName = parts[0] || "";
-  const lastName = parts.slice(1).join(" ") || "";
-
-let user = null;
-
-  try {
-    user = await UsersAPI.getByEmail(email);
-} catch {
-}
-
-  if (!user) {
-    const password = generatePassword();
-
-    const payload = {
-      email,
-      password,
-      role: "Coach",
-      organizationId: orgId,
-      firstName,
-      lastName,
-      isActive: true,
-    };
-
-try {
-      user = await UsersAPI.create(payload);
-} catch (err) {
-      console.error("❌ Failed to create coach user:", err);
-      throw err;
-    }
-  }
-
-  try {
-await CoachTeamsApi.assign(user.id, teamId);
-} catch (err) {
-    console.error("❌ Failed to assign coach to team:", err);
-    throw err;
-  }
-
 }
 
 // =========================================================
@@ -1156,9 +1005,9 @@ async function openAddTeam() {
   applyTeamMascotRules();
 
   document.getElementById("teamModalTitle").textContent = "Add Team";
-  document.getElementById("teamModalOverlay").classList.add("active");
+  modalOverlay.classList.remove("hidden");
+  modalOverlay.classList.add("active");
 
-  wireAssistantCoachLoginToggles();
   updateAccessCodeGeneratorState();
 }
 
@@ -1179,7 +1028,8 @@ async function openEditTeam(id) {
     AdminPage.config.populateForm(team);
 
     document.getElementById("teamModalTitle").textContent = "Edit Team";
-    document.getElementById("teamModalOverlay").classList.add("active");
+    modalOverlay.classList.remove("hidden");
+    modalOverlay.classList.add("active");
     updateAccessCodeGeneratorState();
   } catch (err) {
     console.error("Failed to load team:", err);
@@ -1196,78 +1046,28 @@ function openDeleteTeam(id) {
 }
 
 // =========================================================
-// SAVE TEAM (AUTO-CREATE COACH USERS)
+// SAVE TEAM
 // =========================================================
 async function saveTeam() {
-const payload = AdminPage.config.collectFormData();
+  const payload = AdminPage.config.collectFormData();
   if (!payload.teamType) {
     notify("Team type is required.", "error");
     return;
   }
 
-let teamId;
-  const orgId = payload.organizationId;
-  const isExternal = payload.isExternal || isExternalOrganizationById(orgId);
-  if (isExternal) {
-    payload.assistantCoach1HasLogin = false;
-    payload.assistantCoach2HasLogin = false;
-    payload.assistantCoach3HasLogin = false;
-    payload.assistantCoach4HasLogin = false;
-  }
-
   try {
     if (AdminPage.editingId) {
-await TeamApi.update(AdminPage.editingId, payload);
-      teamId = AdminPage.editingId;
+      await TeamApi.update(AdminPage.editingId, payload);
     } else {
-teamId = await TeamApi.create(payload);
-}
+      await TeamApi.create(payload);
+    }
   } catch (err) {
     const message = err?.message || "Failed to save team.";
     notify(message, "error");
     throw err;
   }
 
-if (!isExternal) {
-await ensureCoachUser(
-    payload.headCoachName,
-    payload.headCoachEmail,
-    orgId,
-    teamId,
-  );
-
-  const assistants = [
-    {
-      name: payload.assistantCoach1Name,
-      email: payload.assistantCoach1Email,
-      hasLogin: payload.assistantCoach1HasLogin,
-    },
-    {
-      name: payload.assistantCoach2Name,
-      email: payload.assistantCoach2Email,
-      hasLogin: payload.assistantCoach2HasLogin,
-    },
-    {
-      name: payload.assistantCoach3Name,
-      email: payload.assistantCoach3Email,
-      hasLogin: payload.assistantCoach3HasLogin,
-    },
-    {
-      name: payload.assistantCoach4Name,
-      email: payload.assistantCoach4Email,
-      hasLogin: payload.assistantCoach4HasLogin,
-    },
-  ];
-
-for (const ac of assistants) {
-if (ac.hasLogin && ac.email) {
-await ensureCoachUser(ac.name, ac.email, orgId, teamId);
-    } else {
-}
-  }
-}
-
-AdminPage.closeModal();
+  AdminPage.closeModal();
   AdminPage.loadData();
 }
 
