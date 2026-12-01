@@ -1689,7 +1689,11 @@ body,
 }
 
 .game-view-roster-grid--skaters {
-  grid-template-columns: 62px 64px minmax(110px, 1fr) 50px 50px 56px 44px;
+  grid-template-columns: 62px 64px minmax(110px, 180px) minmax(50px, 1fr) 50px 56px 44px;
+}
+
+.game-view-roster-grid--skaters > span:nth-child(4) {
+  width: 50px;
 }
 
 .game-view-roster-grid--goalies {
@@ -1965,8 +1969,12 @@ body,
   }
 
   .game-view-roster-grid--skaters {
-    grid-template-columns: 40px 40px minmax(90px, 1fr) 40px 40px 44px 38px;
+    grid-template-columns: 40px 40px minmax(90px, 180px) minmax(40px, 1fr) 40px 44px 38px;
     min-width: 380px;
+  }
+
+  .game-view-roster-grid--skaters > span:nth-child(4) {
+    width: 40px;
   }
 
   .game-view-roster-grid--goalies {
