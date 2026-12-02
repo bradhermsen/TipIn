@@ -202,7 +202,7 @@ Access Codes authenticate game‑day roles.
 
 ## Activation Rules
 
-- Valid starting at 12:01 AM on game day
+- Valid starting at 12:01 AM until midnight on the scheduled game day in America/Chicago (Central time), not UTC.
 - Valid only for the specific game
 - Valid only for the specific team
 - Cannot be reused
