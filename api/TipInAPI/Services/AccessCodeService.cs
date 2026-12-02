@@ -15,6 +15,13 @@ namespace TipInAPI.Services
 
     public class AccessCodeService : IAccessCodeService
     {
+        private readonly TimeProvider _timeProvider;
+
+        public AccessCodeService(TimeProvider? timeProvider = null)
+        {
+            _timeProvider = timeProvider ?? TimeProvider.System;
+        }
+
         /// <summary>
         /// Generate a Game Manager access code: GM-XXXXXX
         /// Uses cryptographically secure random for uniqueness.
@@ -49,17 +56,14 @@ namespace TipInAPI.Services
 
         /// <summary>
         /// Check if access is allowed on game day.
-        /// Valid starting at 12:01 AM on game day.
+        /// Valid from 12:01 AM until midnight on the scheduled Central game day.
         /// </summary>
         public bool IsValidGameDay(DateTime gameDateTime)
         {
-            DateTime today = DateTime.UtcNow.Date;
+            DateTime localNow = CoachReminderSchedule.LocalNow(_timeProvider.GetUtcNow().UtcDateTime);
             DateTime gameDay = gameDateTime.Date;
 
-            // Allow access from game day 12:01 AM onwards
-            DateTime gameDay_12_01_AM = gameDay.AddHours(0).AddMinutes(1);
-
-            return DateTime.UtcNow >= gameDay_12_01_AM && DateTime.UtcNow < gameDay.AddDays(1);
+            return localNow >= gameDay.AddMinutes(1) && localNow < gameDay.AddDays(1);
         }
 
         /// <summary>
