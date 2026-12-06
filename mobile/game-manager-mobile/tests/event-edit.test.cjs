@@ -54,7 +54,7 @@ function editor(eventType = 'Penalty', fail = false) {
     playerId: 'old-player', period: 1, timeInPeriod: '12:00', durationMinutes: 2,
   };
   const calls = [];
-  const c = load(['saveEventEdit'], {
+  const c = load(['saveEventEdit', 'findLinkedPenaltyPartner'], {
     eventEditModal: {
       event: original, teamId: 'home', playerId: 'new-player',
       period: 1, timeInPeriod: '12:00', penaltyType: 'Minor', infraction: 'Tripping',
@@ -111,4 +111,67 @@ test('goalie edits use the existing complete goalie update rather than timing-on
   const event = { eventType: 'Goalie', gameId: 'game', localId: 'goalie', goalieNewName: 'New Goalie' };
   await c.updateEventInBackend(event);
   assert.equal(calls[0], event);
+});
+
+test('goal preview shows recorded time, scorer and both numbered assists without changing the event', () => {
+  const c = load(['buildEventPreview'], {});
+  const event = Object.freeze({
+    eventType: 'Goal', teamName: 'Home', period: 2, timeInPeriod: '08:42',
+    playerId: 'scorer', playerName: 'Recorded Scorer',
+    assist1Id: 'a1', assist1Name: 'First Assist',
+    assist2Id: 'a2', assist2Name: 'Second Assist', strength: 'Power Play',
+  });
+  const preview = c.buildEventPreview(event, [
+    { playerId: 'scorer', fullName: 'Roster Scorer', jerseyNumber: 12 },
+    { playerId: 'a1', jerseyNumber: 7 }, { playerId: 'a2', jerseyNumber: 18 },
+  ]);
+  assert.equal(preview.title, 'Home - Goal');
+  assert.equal(preview.time, 'Period 2 - 08:42');
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.details)), [
+    { label: 'Scored by', value: '#12 Recorded Scorer' },
+    { label: 'Assist', value: '#7 First Assist' },
+    { label: 'Assist', value: '#18 Second Assist' },
+    { label: 'Strength', value: 'Power Play' },
+  ]);
+});
+
+test('goal preview handles unassisted overtime and missing roster entries without inventing numbers', () => {
+  const c = load(['buildEventPreview'], {});
+  const preview = c.buildEventPreview({
+    eventType: 'Goal', teamName: 'Away', period: 4, timeInPeriod: '01:09',
+    playerName: 'Recorded Player', assist1Name: ' ', strength: 'Even Strength',
+  }, []);
+  assert.equal(preview.time, 'Overtime - 01:09');
+  assert.equal(preview.details[0].value, 'Recorded Player');
+  assert.equal(preview.details[1].value, 'Unassisted');
+});
+
+test('penalty preview shows player, infraction, recorded duration and type; other events keep existing options', () => {
+  const c = load(['buildEventPreview'], {});
+  const preview = c.buildEventPreview({
+    eventType: 'Penalty', teamName: 'Away', period: 1, timeInPeriod: '06:15',
+    playerId: 'player', infraction: 'Tripping', durationMinutes: 2, penaltyType: 'Minor',
+  }, [{ playerId: 'player', fullName: 'Player Name', jerseyNumber: 0 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.details)), [
+    { label: 'Player', value: '#0 Player Name' },
+    { label: 'Infraction', value: 'Tripping' },
+    { label: 'Duration', value: '2 minutes' },
+    { label: 'Penalty type', value: 'Minor' },
+  ]);
+  for (const eventType of ['Goalie', 'Shot', 'Timeout']) {
+    assert.equal(c.buildEventPreview({ eventType }, []), null);
+  }
+});
+
+test('opening and closing event options only changes the modal state', () => {
+  const calls = [];
+  const event = Object.freeze({ eventType: 'Goal', period: 2, timeInPeriod: '08:42' });
+  const c = load(['openEventActions', 'closeEventActions'], {
+    setEventActionModal: value => calls.push(value),
+  });
+  c.openEventActions(event);
+  assert.equal(calls[0].event, event);
+  assert.equal(calls[0].visible, true);
+  c.closeEventActions();
+  assert.equal(calls[1], null);
 });

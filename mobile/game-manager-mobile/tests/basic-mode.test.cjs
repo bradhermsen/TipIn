@@ -33,6 +33,7 @@ function eventBindings(overrides = {}) {
     session: { role: 'GM', period: 1, periodLength: '17', clock: '17:00', homeTeam: 'Home', awayTeam: 'Away' },
     nextGame: { gameId: 'test-game' },
     isBasicMode: true,
+    isPeriodEndPending: false,
     homeTeamId: 'home', awayTeamId: 'away',
     homeSkatersOnIce: 5, awaySkatersOnIce: 5,
     activePenalties: [],
@@ -128,6 +129,17 @@ test('Clock Mode goals retain their captured timestamp', async () => {
   await context.saveGoalEvent();
   assert.equal(bindings.events[0].timeInPeriod, '04:26');
   assert(bindings.calls.some(call => call[0] === 'goal'));
+});
+
+test('Clock Mode late goals use the entered pre-horn clock time while period end is pending', async () => {
+  const bindings = eventBindings({
+    isBasicMode: false,
+    isPeriodEndPending: true,
+    goalModal: { scoringTeamId: 'home', scoringTeamName: 'Home', period: 1, clockRemaining: '00:06', timeInPeriod: '17:00', scorerId: 'player', assist1Id: '', assist2Id: '', strength: 'Even Strength' },
+  });
+  const context = load([...timeHelpers, 'saveGoalEvent'], bindings);
+  await context.saveGoalEvent();
+  assert.equal(bindings.events[0].timeInPeriod, '16:54');
 });
 
 test('Basic penalties save event time without creating an active countdown', async () => {

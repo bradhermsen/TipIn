@@ -37,6 +37,7 @@ function gatewayContext(phase) {
     stageRef: { current: 'gameDashboard' }, gameModeRef: { current: 'scoreboard' },
     periodControllerStateRef: { current: phase },
     periodExpiryHandledRef: { current: false }, officialClockArmedRef: { current: false },
+    eventEntryModalOpenRef: { current: false },
     sessionPeriodLengthRef: { current: '17' }, gatewayLastClockSecondsRef: { current: null },
     getPeriodLengthMinutes: () => 17,
     buildClockDisplayFromGatewayPayload: p => p.clock,
@@ -46,6 +47,7 @@ function gatewayContext(phase) {
     setSession: fn => { c.session = fn(c.session); },
     setIsClockRunning: value => { c.running = value; },
     setShowPeriodOverVerify: () => { c.prompts++; },
+    setIsPeriodEndPending: value => { c.periodEndPending = value; },
     shiftPenaltyTimersForClockAdjustment: () => { c.adjustments++; },
     scoreboardClock: [],
     gameClockControlsRef: { current: {
@@ -78,6 +80,24 @@ test('official zero requires a positive official clock sample and only prompts o
   assert.equal(c.prompts, 1);
 });
 
+test('official zero defers period verification while goal or penalty entry is active', () => {
+  const c = gatewayContext('IN_PROGRESS');
+  c.eventEntryModalOpenRef.current = true;
+  c.applyGatewayClockPayload({ clock: '00:01', clockRunning: true });
+  c.applyGatewayClockPayload({ clock: '00:00', clockRunning: false });
+  assert.equal(c.prompts, 0);
+  assert.equal(c.periodEndPending, true);
+  assert.equal(c.periodExpiryHandledRef.current, true);
+});
+
+test('pending period end keeps event controls available and supports actual late-event clock entry', () => {
+  assert.match(text, /Finish entering goals and penalties from before the horn/);
+  assert.match(text, /isBasicMode \|\| isPeriodEndPending \? <BasicEventTimeFields/);
+  assert.match(functions.get('saveGoalEvent'), /isBasicMode \|\| isPeriodEndPending/);
+  assert.match(functions.get('savePenaltyEvent'), /isBasicMode \|\| isPeriodEndPending/);
+  assert.match(functions.get('continueLateEventEntry'), /setIsPeriodEndPending\(true\)/);
+});
+
 test('start official game marks backend first, then activates period one; failure retains pregame', async () => {
   const calls = [];
   const c = load(['startOfficialGame'], {
@@ -108,6 +128,7 @@ test('beginning scoreboard periods leaves physical clock alone and explicitly ad
     periodExpiryHandledRef: { current: true }, officialClockArmedRef: { current: true },
     periodControllerStateRef: { current: 'INTERMISSION' },
     penaltyClockCarryMsRef: { current: 0 }, penaltyClockPrevRemainingMsRef: { current: null },
+    setIsPeriodEndPending() {},
     setActivePenalties: fn => assert.equal(fn([{ remainingSeconds: 30 }, { remainingSeconds: 0 }]).length, 1),
     setPeriodController: value => { state = value; },
     setIntermissionSeconds() {}, setShowResumeVerify() {},
@@ -171,6 +192,7 @@ test('clock recovery preserves current remaining time while a new period resets 
     session: { clock: '08:30', periodLength: '17' }, gameMode: 'clock',
     periodExpiryHandledRef: {}, officialClockArmedRef: {}, periodControllerStateRef: {},
     penaltyClockCarryMsRef: {}, penaltyClockPrevRemainingMsRef: {},
+    setIsPeriodEndPending() {},
     setActivePenalties() {}, setPeriodController() {}, setIntermissionSeconds() {}, setIsClockRunning() {},
     getPeriodLengthMinutes: () => 17, parseClockDisplayToMs: () => 510000,
     formatSecondsToClock: seconds => String(seconds), updateSession() {},
