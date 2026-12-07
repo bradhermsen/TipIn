@@ -149,9 +149,14 @@ Set-Location ..
 Use `APP_ENV=production` and the production API URL for a production build.
 Force the JavaScript bundle task even when native configuration was synchronized:
 Gradle can otherwise reuse a bundle from the previous environment because API
-environment-variable changes do not invalidate that task. Before distribution,
-inspect `assets/index.android.bundle` in the APK and confirm the intended API URL
-is present and the other environment's API URL is absent.
+environment-variable changes do not invalidate that task. When switching between
+dev and production builds, also delete `android/build/generated/autolinking` and
+`android/app/build`: the autolinking cache stores the previous environment's
+Android package name (guarded by package.json hashes that an environment switch
+does not change), which otherwise fails compilation with
+`package com.TipIn.gamemanager.dev does not exist` (or the reverse).
+Before distribution, inspect `assets/index.android.bundle` in the APK and confirm
+the intended API URL is present and the other environment's API URL is absent.
 Local release builds must still be signed with the existing environment's
 release key before distribution; do not distribute the default debug-signed APK.
 EAS generates its native project from the same committed app configuration.
