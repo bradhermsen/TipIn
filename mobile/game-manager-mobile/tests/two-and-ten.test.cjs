@@ -149,7 +149,10 @@ test('penalty timers derive from game-clock anchors, eliminating drift across pa
 });
 
 test('penalty tiles show the game-clock release time, including period carryover and queued 2+10 chains', () => {
-  const c = load(['buildPenaltyReleaseLabel', 'formatSecondsToClock', 'getPeriodLabel']);
+  const c = load([
+    'buildPenaltyReleaseLabel', 'computePenaltyReleaseAbsoluteSeconds',
+    'absoluteGameSeconds', 'penaltyTotalSeconds', 'formatSecondsToClock', 'getPeriodLabel',
+  ]);
   const L = 17 * 60;
   const minor = { id: 'minor', remainingSeconds: 120 };
   assert.equal(c.buildPenaltyReleaseLabel(minor, [minor], 1, 600, L), '08:00');
@@ -159,6 +162,39 @@ test('penalty tiles show the game-clock release time, including period carryover
   const lateMajor = { id: 'major', remainingSeconds: 300 };
   assert.equal(c.buildPenaltyReleaseLabel(lateMajor, [lateMajor], 3, 60, L), '13:00 OT1');
   assert.equal(c.buildPenaltyReleaseLabel({ id: 'x', remainingSeconds: 0 }, [], 1, 600, L), null);
+});
+
+test('anchored release labels stay fixed across clock frames instead of flickering, with exact 2+10 chains', () => {
+  const c = load([
+    'buildPenaltyReleaseLabel', 'computePenaltyReleaseAbsoluteSeconds',
+    'absoluteGameSeconds', 'penaltyTotalSeconds', 'formatSecondsToClock', 'getPeriodLabel',
+  ]);
+  const L = 17 * 60;
+  const anchoredMinor = {
+    id: 'minor', durationMinutes: 2, startPeriod: 1, startClockRemainingSeconds: 600, remainingSeconds: 120,
+  };
+  // Clock state and penalty state update one frame apart; the label must not depend on either.
+  for (const [clock, remaining] of [[600, 120], [599, 120], [599, 119], [500, 20], [481, 1]]) {
+    assert.equal(
+      c.buildPenaltyReleaseLabel({ ...anchoredMinor, remainingSeconds: remaining }, [], 1, clock, L),
+      '08:00',
+    );
+  }
+  // Queued misconduct behind an anchored minor is also fully static.
+  const queuedMis = {
+    id: 'mis', durationMinutes: 10, remainingSeconds: 600, queuedBehindPenaltyId: 'minor',
+  };
+  for (const clock of [600, 599, 550]) {
+    assert.equal(
+      c.buildPenaltyReleaseLabel(queuedMis, [anchoredMinor, queuedMis], 1, clock, L),
+      '15:00 2nd',
+    );
+  }
+  // A release landing exactly on the horn reads 00:00 of the current period.
+  const hornMinor = {
+    id: 'horn', durationMinutes: 2, startPeriod: 1, startClockRemainingSeconds: 120, remainingSeconds: 45,
+  };
+  assert.equal(c.buildPenaltyReleaseLabel(hornMinor, [], 1, 45, L), '00:00');
 });
 
 test('a power-play goal removes only the linked minor, releasing the misconduct at its full ten minutes', () => {

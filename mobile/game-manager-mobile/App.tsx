@@ -1427,6 +1427,47 @@ function derivePenaltyRemainingSeconds(
   return Math.max(0, Math.min(total, total - servedSeconds));
 }
 
+function computePenaltyReleaseAbsoluteSeconds(
+  penalty: ActivePenalty,
+  allPenalties: ActivePenalty[],
+  currentAbsoluteSeconds: number,
+  periodLengthSeconds: number,
+  visited: Set<string>,
+): number | null {
+  const total = penaltyTotalSeconds(penalty);
+  if (
+    penalty.startPeriod != null &&
+    penalty.startClockRemainingSeconds != null
+  ) {
+    return (
+      absoluteGameSeconds(
+        penalty.startPeriod,
+        penalty.startClockRemainingSeconds,
+        periodLengthSeconds,
+      ) + total
+    );
+  }
+  if (penalty.queuedBehindPenaltyId && !visited.has(penalty.id)) {
+    visited.add(penalty.id);
+    const blocker = allPenalties.find(
+      (other) => other.id === penalty.queuedBehindPenaltyId,
+    );
+    if (blocker) {
+      const blockerRelease = computePenaltyReleaseAbsoluteSeconds(
+        blocker,
+        allPenalties,
+        currentAbsoluteSeconds,
+        periodLengthSeconds,
+        visited,
+      );
+      if (blockerRelease != null) {
+        return blockerRelease + Math.max(0, penalty.remainingSeconds);
+      }
+    }
+  }
+  return currentAbsoluteSeconds + Math.max(0, penalty.remainingSeconds);
+}
+
 function buildPenaltyReleaseLabel(
   penalty: ActivePenalty,
   allPenalties: ActivePenalty[],
@@ -1435,32 +1476,36 @@ function buildPenaltyReleaseLabel(
   periodLengthSeconds: number,
 ) {
   if (periodLengthSeconds <= 0) return null;
+  if (penalty.remainingSeconds <= 0) return null;
 
-  let totalAheadSeconds = Math.max(0, penalty.remainingSeconds);
-  const visited = new Set<string>();
-  let blockerId = penalty.queuedBehindPenaltyId;
-  while (blockerId && !visited.has(blockerId)) {
-    visited.add(blockerId);
-    const blocker = allPenalties.find((other) => other.id === blockerId);
-    if (!blocker) break;
-    totalAheadSeconds += Math.max(0, blocker.remainingSeconds);
-    blockerId = blocker.queuedBehindPenaltyId;
-  }
-  if (totalAheadSeconds <= 0) return null;
-
-  let releasePeriod = currentPeriod;
-  let clockAvailableSeconds = Math.max(0, currentClockRemainingSeconds);
-  let remainingToServe = totalAheadSeconds;
-  while (remainingToServe > clockAvailableSeconds) {
-    remainingToServe -= clockAvailableSeconds;
-    releasePeriod += 1;
-    clockAvailableSeconds = periodLengthSeconds;
-    if (releasePeriod > currentPeriod + 8) return null;
-  }
-
-  const releaseClock = formatSecondsToClock(
-    clockAvailableSeconds - remainingToServe,
+  // Anchored penalties have a release point that is fixed in game time, so the
+  // label stays stable between clock-state and penalty-state render passes.
+  const currentAbsoluteSeconds = absoluteGameSeconds(
+    currentPeriod,
+    Math.max(0, currentClockRemainingSeconds),
+    periodLengthSeconds,
   );
+  const releaseAbsoluteSeconds = computePenaltyReleaseAbsoluteSeconds(
+    penalty,
+    allPenalties,
+    currentAbsoluteSeconds,
+    periodLengthSeconds,
+    new Set(),
+  );
+  if (releaseAbsoluteSeconds == null) return null;
+
+  const onPeriodBoundary =
+    releaseAbsoluteSeconds > 0 &&
+    releaseAbsoluteSeconds % periodLengthSeconds === 0;
+  const releasePeriod = onPeriodBoundary
+    ? releaseAbsoluteSeconds / periodLengthSeconds
+    : Math.floor(releaseAbsoluteSeconds / periodLengthSeconds) + 1;
+  if (releasePeriod < 1 || releasePeriod > currentPeriod + 8) return null;
+  const releaseClockSeconds = onPeriodBoundary
+    ? 0
+    : releasePeriod * periodLengthSeconds - releaseAbsoluteSeconds;
+
+  const releaseClock = formatSecondsToClock(releaseClockSeconds);
   return releasePeriod === currentPeriod
     ? releaseClock
     : `${releaseClock} ${getPeriodLabel(releasePeriod, releasePeriod >= 4)}`;
