@@ -66,7 +66,7 @@ function twoAndTenBindings(overrides = {}) {
 
 test('a 2+10 save creates a linked minor and a misconduct queued behind it worth 12 total PIM', async () => {
   const bindings = twoAndTenBindings();
-  const c = load(['savePenaltyEvent'], bindings);
+  const c = load(['savePenaltyEvent', 'parseClockToSeconds'], bindings);
   await c.savePenaltyEvent();
 
   const { events, penalties, synced, pim, teamCounts } = bindings.state;
@@ -92,6 +92,11 @@ test('a 2+10 save creates a linked minor and a misconduct queued behind it worth
   assert.equal(queued.remainingSeconds, 600);
   assert.equal(queued.queuedBehindPenaltyId, minorPenalty.id);
   assert.equal(queued.linkedGroupId, minorPenalty.linkedGroupId);
+  assert.equal(minorPenalty.startPeriod, 1);
+  assert.equal(minorPenalty.startClockRemainingSeconds, 600);
+  assert.equal(minorPenalty.adjustmentSeconds, 0);
+  assert.equal(queued.startPeriod, undefined);
+  assert.equal(queued.startClockRemainingSeconds, undefined);
 
   assert.equal(pim.p12.penaltyMinutes, 12);
   assert.equal(teamCounts.away, 2);
@@ -101,32 +106,59 @@ test('a 2+10 save creates a linked minor and a misconduct queued behind it worth
 test('the misconduct half can carry its own infraction while regular penalties stay unlinked', async () => {
   const withOverride = twoAndTenBindings();
   withOverride.penaltyModal.misconductInfraction = 'Unsportsmanlike Conduct';
-  const c = load(['savePenaltyEvent'], withOverride);
+  const c = load(['savePenaltyEvent', 'parseClockToSeconds'], withOverride);
   await c.savePenaltyEvent();
   assert.equal(withOverride.state.events[1].infraction, 'Unsportsmanlike Conduct');
   assert.equal(withOverride.state.events[0].infraction, 'Cross Checking');
 
   const plain = twoAndTenBindings();
   plain.penaltyModal.isTwoAndTen = false;
-  const c2 = load(['savePenaltyEvent'], plain);
+  const c2 = load(['savePenaltyEvent', 'parseClockToSeconds'], plain);
   await c2.savePenaltyEvent();
   assert.equal(plain.state.events.length, 1);
   assert.equal(plain.state.events[0].linkedGroupId, undefined);
   assert.equal(plain.state.pim.p12.penaltyMinutes, 2);
 });
 
-test('queued misconducts stay frozen until the minor ends by time or removal, and ticking skips them', () => {
-  const c = load(['isPenaltyQueuedBehindActive']);
-  const minor = { id: 'minor', remainingSeconds: 90 };
-  const queued = { queuedBehindPenaltyId: 'minor' };
-  assert.equal(c.isPenaltyQueuedBehindActive(queued, [minor, { id: 'q', remainingSeconds: 600 }]), true);
-  minor.remainingSeconds = 0;
-  assert.equal(c.isPenaltyQueuedBehindActive(queued, [minor]), false);
-  assert.equal(c.isPenaltyQueuedBehindActive(queued, []), false);
-  assert.equal(c.isPenaltyQueuedBehindActive({ }, [minor]), false);
+test('penalty timers derive from game-clock anchors, eliminating drift across pauses and periods', () => {
+  const c = load([
+    'derivePenaltyRemainingSeconds', 'penaltyTotalSeconds',
+    'absoluteGameSeconds', 'gamePointFromAbsoluteSeconds', 'isPenaltyQueuedBehindActive',
+  ]);
+  const L = 17 * 60;
+  const minor = { durationMinutes: 2, startPeriod: 1, startClockRemainingSeconds: 600, remainingSeconds: 120 };
+  assert.equal(c.derivePenaltyRemainingSeconds(minor, 1, 600, L), 120);
+  assert.equal(c.derivePenaltyRemainingSeconds(minor, 1, 555, L), 75);
+  assert.equal(c.derivePenaltyRemainingSeconds(minor, 1, 480, L), 0);
+  assert.equal(c.derivePenaltyRemainingSeconds(minor, 1, 400, L), 0);
+  assert.equal(c.derivePenaltyRemainingSeconds(minor, 1, 700, L), 120);
+  const late = { durationMinutes: 2, startPeriod: 1, startClockRemainingSeconds: 60, remainingSeconds: 120 };
+  assert.equal(c.derivePenaltyRemainingSeconds(late, 2, L, L), 60);
+  assert.equal(c.derivePenaltyRemainingSeconds(late, 2, 960, L), 0);
+  assert.equal(c.derivePenaltyRemainingSeconds({ ...minor, adjustmentSeconds: 15 }, 1, 480, L), 15);
 
-  const skips = text.split('if (isPenaltyQueuedBehindActive(penalty, prev)) return penalty;').length - 1;
-  assert.ok(skips >= 2, 'tick and clock-adjust shifts must both skip queued penalties');
+  const exit = c.gamePointFromAbsoluteSeconds(c.absoluteGameSeconds(1, 60, L) + 120, L);
+  assert.equal(exit.period, 2);
+  assert.equal(exit.clockRemainingSeconds, 960);
+
+  const blocker = { id: 'minor', remainingSeconds: 90 };
+  assert.equal(c.isPenaltyQueuedBehindActive({ queuedBehindPenaltyId: 'minor' }, [blocker]), true);
+  assert.equal(c.isPenaltyQueuedBehindActive({ queuedBehindPenaltyId: 'minor' }, []), false);
+
+  assert.match(text, /derivePenaltyRemainingSeconds\(\s*anchored,/);
+});
+
+test('penalty tiles show the game-clock release time, including period carryover and queued 2+10 chains', () => {
+  const c = load(['buildPenaltyReleaseLabel', 'formatSecondsToClock', 'getPeriodLabel']);
+  const L = 17 * 60;
+  const minor = { id: 'minor', remainingSeconds: 120 };
+  assert.equal(c.buildPenaltyReleaseLabel(minor, [minor], 1, 600, L), '08:00');
+  assert.equal(c.buildPenaltyReleaseLabel(minor, [minor], 1, 60, L), '16:00 2nd');
+  const mis = { id: 'mis', remainingSeconds: 600, queuedBehindPenaltyId: 'minor' };
+  assert.equal(c.buildPenaltyReleaseLabel(mis, [minor, mis], 1, 600, L), '15:00 2nd');
+  const lateMajor = { id: 'major', remainingSeconds: 300 };
+  assert.equal(c.buildPenaltyReleaseLabel(lateMajor, [lateMajor], 3, 60, L), '13:00 OT1');
+  assert.equal(c.buildPenaltyReleaseLabel({ id: 'x', remainingSeconds: 0 }, [], 1, 600, L), null);
 });
 
 test('a power-play goal removes only the linked minor, releasing the misconduct at its full ten minutes', () => {

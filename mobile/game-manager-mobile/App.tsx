@@ -429,6 +429,9 @@ type ActivePenalty = {
   isCoincidentalMinor?: boolean;
   linkedGroupId?: string;
   queuedBehindPenaltyId?: string;
+  startPeriod?: number;
+  startClockRemainingSeconds?: number;
+  adjustmentSeconds?: number;
   suspensionBehavior: PenaltySuspensionBehavior;
   requiresRefereeNotes: boolean;
   reviewRequired: boolean;
@@ -1361,6 +1364,108 @@ function findLinkedPenaltyPartner(
   );
 }
 
+function absoluteGameSeconds(
+  period: number,
+  clockRemainingSeconds: number,
+  periodLengthSeconds: number,
+) {
+  return period * periodLengthSeconds - clockRemainingSeconds;
+}
+
+function gamePointFromAbsoluteSeconds(
+  absoluteSeconds: number,
+  periodLengthSeconds: number,
+) {
+  const period = Math.floor(absoluteSeconds / periodLengthSeconds) + 1;
+  return {
+    period,
+    clockRemainingSeconds: period * periodLengthSeconds - absoluteSeconds,
+  };
+}
+
+function penaltyTotalSeconds(
+  penalty: Pick<ActivePenalty, "durationMinutes" | "adjustmentSeconds">,
+) {
+  return Math.max(
+    0,
+    penalty.durationMinutes * 60 + (penalty.adjustmentSeconds ?? 0),
+  );
+}
+
+function derivePenaltyRemainingSeconds(
+  penalty: Pick<
+    ActivePenalty,
+    | "durationMinutes"
+    | "adjustmentSeconds"
+    | "startPeriod"
+    | "startClockRemainingSeconds"
+    | "remainingSeconds"
+  >,
+  currentPeriod: number,
+  currentClockRemainingSeconds: number,
+  periodLengthSeconds: number,
+) {
+  if (
+    penalty.startPeriod == null ||
+    penalty.startClockRemainingSeconds == null ||
+    periodLengthSeconds <= 0
+  ) {
+    return penalty.remainingSeconds;
+  }
+  const total = penaltyTotalSeconds(penalty);
+  const servedSeconds =
+    absoluteGameSeconds(
+      currentPeriod,
+      currentClockRemainingSeconds,
+      periodLengthSeconds,
+    ) -
+    absoluteGameSeconds(
+      penalty.startPeriod,
+      penalty.startClockRemainingSeconds,
+      periodLengthSeconds,
+    );
+  return Math.max(0, Math.min(total, total - servedSeconds));
+}
+
+function buildPenaltyReleaseLabel(
+  penalty: ActivePenalty,
+  allPenalties: ActivePenalty[],
+  currentPeriod: number,
+  currentClockRemainingSeconds: number,
+  periodLengthSeconds: number,
+) {
+  if (periodLengthSeconds <= 0) return null;
+
+  let totalAheadSeconds = Math.max(0, penalty.remainingSeconds);
+  const visited = new Set<string>();
+  let blockerId = penalty.queuedBehindPenaltyId;
+  while (blockerId && !visited.has(blockerId)) {
+    visited.add(blockerId);
+    const blocker = allPenalties.find((other) => other.id === blockerId);
+    if (!blocker) break;
+    totalAheadSeconds += Math.max(0, blocker.remainingSeconds);
+    blockerId = blocker.queuedBehindPenaltyId;
+  }
+  if (totalAheadSeconds <= 0) return null;
+
+  let releasePeriod = currentPeriod;
+  let clockAvailableSeconds = Math.max(0, currentClockRemainingSeconds);
+  let remainingToServe = totalAheadSeconds;
+  while (remainingToServe > clockAvailableSeconds) {
+    remainingToServe -= clockAvailableSeconds;
+    releasePeriod += 1;
+    clockAvailableSeconds = periodLengthSeconds;
+    if (releasePeriod > currentPeriod + 8) return null;
+  }
+
+  const releaseClock = formatSecondsToClock(
+    clockAvailableSeconds - remainingToServe,
+  );
+  return releasePeriod === currentPeriod
+    ? releaseClock
+    : `${releaseClock} ${getPeriodLabel(releasePeriod, releasePeriod >= 4)}`;
+}
+
 function getSuspensionReviewLabel(penaltyType: string) {
   const rule = getPenaltyRule(penaltyType);
   if (rule.suspensionBehavior === "possible") return "Possible suspension";
@@ -1953,8 +2058,6 @@ export default function App() {
   const rosterScrollViewRef = useRef<ScrollView | null>(null);
   const rosterScrollOffsetRef = useRef(0);
   const syncInFlightRef = useRef(false);
-  const penaltyClockPrevRemainingMsRef = useRef<number | null>(null);
-  const penaltyClockCarryMsRef = useRef(0);
   const scoreboardSocketRef = useRef<WebSocket | null>(null);
   const scoreboardReconnectTimerRef = useRef<ReturnType<
     typeof setTimeout
@@ -2167,6 +2270,18 @@ export default function App() {
   const deleteLinkedPartner = eventDeleteConfirmModal
     ? findLinkedPenaltyPartner(eventDeleteConfirmModal.event, safeEventFeed)
     : null;
+
+  function getPenaltyReleaseSuffix(penalty: ActivePenalty) {
+    if (!session || isBasicMode) return "";
+    const label = buildPenaltyReleaseLabel(
+      penalty,
+      safeActivePenalties,
+      session.period,
+      Math.ceil(gameClock.remainingTimeMs / 1000),
+      getPeriodLengthMinutes(session.periodLength) * 60,
+    );
+    return label ? ` (${label})` : "";
+  }
   const awayActivePenalties = safeActivePenalties
     .filter(
       (penalty) =>
@@ -2934,19 +3049,7 @@ export default function App() {
     const payloadClockRunning =
       typeof payload.clockRunning === "boolean" ? payload.clockRunning : null;
 
-    const previousGatewayClockSeconds = gatewayLastClockSecondsRef.current;
     gatewayLastClockSecondsRef.current = nextClockSeconds;
-
-    if (
-      periodControllerStateRef.current === "IN_PROGRESS" &&
-      payloadClockRunning === false &&
-      previousGatewayClockSeconds != null
-    ) {
-      const deltaSeconds = nextClockSeconds - previousGatewayClockSeconds;
-      if (deltaSeconds !== 0) {
-        shiftPenaltyTimersForClockAdjustment(deltaSeconds);
-      }
-    }
 
     setSession((prev) => {
       if (!prev) return prev;
@@ -3376,62 +3479,106 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (stage !== "gameDashboard" || periodController.state !== "IN_PROGRESS") {
-      penaltyClockPrevRemainingMsRef.current = null;
-      penaltyClockCarryMsRef.current = 0;
-      return;
-    }
-
-    const currentRemainingMs = gameClock.remainingTimeMs;
-    const prevRemainingMs = penaltyClockPrevRemainingMsRef.current;
-    penaltyClockPrevRemainingMsRef.current = currentRemainingMs;
-
     if (
+      stage !== "gameDashboard" ||
+      periodController.state !== "IN_PROGRESS" ||
       isBasicMode ||
-      !isClockRunning ||
-      !gameClock.isRunning ||
-      isAnyModalOpen ||
-      prevRemainingMs == null
+      !session
     ) {
       return;
     }
 
-    const deltaMs = prevRemainingMs - currentRemainingMs;
-    penaltyClockCarryMsRef.current += deltaMs;
-
-    const elapsedWholeSeconds =
-      penaltyClockCarryMsRef.current >= 0
-        ? Math.floor(penaltyClockCarryMsRef.current / 1000)
-        : Math.ceil(penaltyClockCarryMsRef.current / 1000);
-    if (elapsedWholeSeconds === 0) return;
-
-    penaltyClockCarryMsRef.current -= elapsedWholeSeconds * 1000;
+    const periodLengthSeconds =
+      getPeriodLengthMinutes(session.periodLength) * 60;
+    const currentPeriod = session.period;
+    const clockSeconds = Math.ceil(gameClock.remainingTimeMs / 1000);
 
     setActivePenalties((prev) => {
-      if (periodController.state !== "IN_PROGRESS") return prev;
-      return prev.map((penalty) => {
-        if (isPenaltyQueuedBehindActive(penalty, prev)) return penalty;
-        const rewindBufferSeconds = Math.max(0, penalty.durationMinutes * 60);
-        return {
-          ...penalty,
-          remainingSeconds: Math.max(
-            -rewindBufferSeconds,
-            Math.min(
-              rewindBufferSeconds,
-              penalty.remainingSeconds - elapsedWholeSeconds,
-            ),
-          ),
-        };
+      let changed = false;
+      const next = prev.map((penalty) => {
+        let anchored = penalty;
+
+        if (penalty.queuedBehindPenaltyId) {
+          const blocker = prev.find(
+            (other) => other.id === penalty.queuedBehindPenaltyId,
+          );
+          const blockerRemaining = blocker
+            ? derivePenaltyRemainingSeconds(
+                blocker,
+                currentPeriod,
+                clockSeconds,
+                periodLengthSeconds,
+              )
+            : 0;
+          if (blocker && blockerRemaining > 0) {
+            // Still queued: hold at the full penalty length.
+            const total = penaltyTotalSeconds(penalty);
+            if (penalty.remainingSeconds === total) return penalty;
+            changed = true;
+            return { ...penalty, remainingSeconds: total };
+          }
+          if (penalty.startClockRemainingSeconds == null) {
+            // The blocking penalty just ended: anchor this penalty at the
+            // blocker's exact expiry point, or at the current clock when the
+            // blocker was removed early (power-play goal or delete).
+            const releasePoint =
+              blocker &&
+              blocker.startPeriod != null &&
+              blocker.startClockRemainingSeconds != null
+                ? gamePointFromAbsoluteSeconds(
+                    absoluteGameSeconds(
+                      blocker.startPeriod,
+                      blocker.startClockRemainingSeconds,
+                      periodLengthSeconds,
+                    ) + penaltyTotalSeconds(blocker),
+                    periodLengthSeconds,
+                  )
+                : { period: currentPeriod, clockRemainingSeconds: clockSeconds };
+            anchored = {
+              ...penalty,
+              startPeriod: releasePoint.period,
+              startClockRemainingSeconds: releasePoint.clockRemainingSeconds,
+            };
+          }
+        } else if (
+          penalty.startPeriod == null ||
+          penalty.startClockRemainingSeconds == null
+        ) {
+          // Older snapshots carry no anchor; synthesize one that preserves the
+          // stored remaining time from this moment forward.
+          anchored = {
+            ...penalty,
+            startPeriod: currentPeriod,
+            startClockRemainingSeconds: clockSeconds,
+            adjustmentSeconds:
+              (penalty.adjustmentSeconds ?? 0) +
+              penalty.remainingSeconds -
+              penalty.durationMinutes * 60,
+          };
+        }
+
+        const remaining = derivePenaltyRemainingSeconds(
+          anchored,
+          currentPeriod,
+          clockSeconds,
+          periodLengthSeconds,
+        );
+        if (anchored === penalty && remaining === penalty.remainingSeconds) {
+          return penalty;
+        }
+        changed = true;
+        return { ...anchored, remainingSeconds: remaining };
       });
+      return changed ? next : prev;
     });
   }, [
     stage,
     periodController.state,
     gameClock.remainingTimeMs,
-    gameClock.isRunning,
-    isClockRunning,
-    isAnyModalOpen,
+    session?.period,
+    session?.periodLength,
     isBasicMode,
+    activePenalties,
   ]);
 
   useEffect(() => {
@@ -5019,24 +5166,6 @@ export default function App() {
     setClockModalSeconds(nextTotal % 60);
   }
 
-  function shiftPenaltyTimersForClockAdjustment(deltaSeconds: number) {
-    if (!deltaSeconds) return;
-
-    setActivePenalties((prev) =>
-      prev.map((penalty) => {
-        if (isPenaltyQueuedBehindActive(penalty, prev)) return penalty;
-        const maxSeconds = Math.max(0, penalty.durationMinutes * 60);
-        return {
-          ...penalty,
-          remainingSeconds: Math.max(
-            -maxSeconds,
-            Math.min(maxSeconds, penalty.remainingSeconds + deltaSeconds),
-          ),
-        };
-      }),
-    );
-  }
-
   function adjustPenaltyRemainingTime(penaltyId: string, deltaSeconds: number) {
     if (!session || !canControlGame(session.role) || !deltaSeconds) return;
 
@@ -5044,12 +5173,12 @@ export default function App() {
       prev.map((penalty) => {
         if (penalty.id !== penaltyId) return penalty;
 
-        const maxSeconds = Math.max(0, penalty.durationMinutes * 60);
         return {
           ...penalty,
+          adjustmentSeconds: (penalty.adjustmentSeconds ?? 0) + deltaSeconds,
           remainingSeconds: Math.max(
-            -maxSeconds,
-            Math.min(maxSeconds, penalty.remainingSeconds + deltaSeconds),
+            0,
+            penalty.remainingSeconds + deltaSeconds,
           ),
         };
       }),
@@ -5106,10 +5235,7 @@ export default function App() {
 
   function applyManualClockAdjustment() {
     if (!session) return;
-    const currentSeconds = parseClockToSeconds(session.clock);
     const nextSeconds = Math.max(0, clockModalMinutes * 60 + clockModalSeconds);
-    const deltaSeconds = nextSeconds - currentSeconds;
-    shiftPenaltyTimersForClockAdjustment(deltaSeconds);
     gameClock.syncPausedRemaining(
       nextSeconds * 1000,
       getPeriodLengthMinutes(session.periodLength) * 60 * 1000,
@@ -5229,6 +5355,11 @@ export default function App() {
         requiresRefereeNotes: shouldRequireRefereeNotes(normalizedPenaltyType),
         reviewRequired: shouldRequireSuspensionReview(normalizedPenaltyType),
         linkedGroupId,
+        startPeriod: penaltyModal.period,
+        startClockRemainingSeconds: parseClockToSeconds(
+          penaltyModal.clockRemaining,
+        ),
+        adjustmentSeconds: 0,
         startedAtIso: penaltyEvent.createdAtIso,
         period: penaltyModal.period,
         timeInPeriod: penaltyModal.timeInPeriod,
@@ -5330,6 +5461,7 @@ export default function App() {
             reviewRequired: misconductRule.reviewRequired,
             linkedGroupId,
             queuedBehindPenaltyId: penaltyEvent.localId,
+            adjustmentSeconds: 0,
             startedAtIso: misconductEvent.createdAtIso,
             period: penaltyModal.period,
             timeInPeriod: penaltyModal.timeInPeriod,
@@ -5369,8 +5501,6 @@ export default function App() {
       periodDurationMs,
     );
     officialClockArmedRef.current = parseClockDisplayToMs(session.clock) > 0;
-    penaltyClockPrevRemainingMsRef.current = gameClock.remainingTimeMs;
-    penaltyClockCarryMsRef.current = 0;
     gameClock.resume();
     setIsClockRunning(true);
   }
@@ -5440,8 +5570,6 @@ export default function App() {
     periodExpiryHandledRef.current = false;
     officialClockArmedRef.current = false;
     periodControllerStateRef.current = "IN_PROGRESS";
-    penaltyClockCarryMsRef.current = 0;
-    penaltyClockPrevRemainingMsRef.current = null;
     setActivePenalties((prev) => prev.filter((penalty) => penalty.remainingSeconds > 0));
     setPeriodController({ state: "IN_PROGRESS", isOvertime: period >= 4 });
     setIntermissionSeconds(0);
@@ -5853,6 +5981,18 @@ export default function App() {
                   penalty.timeInPeriod === updatedEvent.timeInPeriod
                     ? penalty.remainingSeconds
                     : getPenaltyDurationMinutes(eventEditModal.penaltyType) * 60,
+                ...(penalty.durationMinutes === updatedEvent.durationMinutes &&
+                penalty.period === updatedEvent.period &&
+                penalty.timeInPeriod === updatedEvent.timeInPeriod
+                  ? {}
+                  : {
+                      startPeriod: eventEditModal.period,
+                      startClockRemainingSeconds: Math.max(
+                        0,
+                        periodLengthSeconds - eventTimeSeconds,
+                      ),
+                      adjustmentSeconds: 0,
+                    }),
                 durationMinutes: getPenaltyDurationMinutes(
                   eventEditModal.penaltyType,
                 ),
@@ -11759,6 +11899,7 @@ export default function App() {
                         </Text>
                         <Text style={styles.penaltyClockText}>
                           {formatSecondsToClock(penalty.remainingSeconds)}
+                          {getPenaltyReleaseSuffix(penalty)}
                         </Text>
                         {isPenaltyQueuedBehindActive(
                           penalty,
@@ -11933,6 +12074,7 @@ export default function App() {
                         </Text>
                         <Text style={styles.penaltyClockText}>
                           {formatSecondsToClock(penalty.remainingSeconds)}
+                          {getPenaltyReleaseSuffix(penalty)}
                         </Text>
                         {isPenaltyQueuedBehindActive(
                           penalty,

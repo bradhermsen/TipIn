@@ -42,10 +42,34 @@ Per USA Hockey rules, the misconduct is queued: its tile appears immediately at
 10:00 marked "Starts after minor" and stays frozen while the minor runs. The
 instant the minor ends — by time or by a power-play goal terminating it — the
 misconduct starts from its full 10:00 and manpower returns to even strength,
-because misconducts never affect on-ice strength. Queued misconducts are also
-excluded from scoreboard clock-adjustment shifts.
+because misconducts never affect on-ice strength. A misconduct released by time
+is anchored at the minor's exact expiry point, not at the moment the tablet
+noticed it.
 
 Deleting either half warns that it is part of a 2+10 and offers Delete Both or
 Delete Just This One. Editing player, team, or time on one half applies to its
 partner; infraction and penalty-type edits only change the half being edited.
 Linked pairs survive tablet recovery via the active-game snapshot.
+
+## Penalty timing and release display
+
+Penalty timers are derived from the game clock, not counted independently: each
+penalty records the period and clock time it started serving, and its remaining
+time is recomputed from the current clock every tick. This keeps penalty ticks
+exactly in step with the displayed clock across stoppages, modals, running time,
+gateway corrections, Set/Edit Clock, and period carryover — there is no
+accumulating drift. Manual Adjust Time entries are stored as an offset on the
+penalty and survive recomputation. Penalties restored from older snapshots
+without anchors are re-anchored at the restored clock, preserving their
+remaining time.
+
+Each penalty tile shows the game-clock time the player exits the box in
+parentheses after the countdown: a 2:00 minor taken at 10:00 reads
+`2:00 (08:00)`. When a penalty carries past the period, the release period is
+appended: a 2:00 minor taken at 1:00 of the 1st reads `2:00 (16:00 2nd)`, and
+spills past the 3rd read `(… OT1)`. Queued 2+10 misconducts show their projected
+exit through the whole chain (minor plus misconduct). Projections update live —
+a power-play goal ending a minor early immediately moves every affected exit
+time. Projections assume overtime uses the same period length as regulation,
+and coincidental minors show the earliest possible exit (rules release those
+players at the first stoppage after expiry).
