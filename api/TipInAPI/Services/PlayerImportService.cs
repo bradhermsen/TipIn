@@ -54,6 +54,9 @@ namespace TipInAPI.Services
 
                 foreach (var row in plan.Rows)
                 {
+                    if (row.TeamIds.Count == 0)
+                        continue;
+
                     var playerId = row.PlayerId ?? Guid.NewGuid();
                     var playerCreated = row.PlayerId == null;
 
@@ -83,7 +86,7 @@ namespace TipInAPI.Services
                     }
 
                     var assignmentsAdded = 0;
-                    foreach (var teamId in plan.TeamIds)
+                    foreach (var teamId in row.TeamIds)
                     {
                         if (await EnsureTeamAssignmentAsync(
                             connection,
@@ -105,7 +108,7 @@ namespace TipInAPI.Services
                         playerId,
                         playerCreated,
                         assignmentsAdded,
-                        plan.TeamIds.Count - assignmentsAdded));
+                        row.TeamIds.Count - assignmentsAdded));
                 }
 
                 transaction.Commit();
@@ -375,10 +378,22 @@ namespace TipInAPI.Services
 
             var seenNames = new HashSet<string>(StringComparer.Ordinal);
             var plannedRows = new List<ImportPlanRow>();
+            var allowedTeamIds = teamIds.ToHashSet();
 
             for (var index = 0; index < request.Players.Count; index++)
             {
                 var input = request.Players[index];
+                var selectedTeamIds = (input.TeamIds == null
+                        ? teamIds
+                        : input.TeamIds.Where(id => id != Guid.Empty).Distinct())
+                    .ToArray();
+
+                if (selectedTeamIds.Any(teamId => !allowedTeamIds.Contains(teamId)))
+                {
+                    throw new ArgumentException(
+                        $"Player row {index + 2} includes a team outside the selected destination teams.");
+                }
+
                 var (firstName, lastName) = ParseName(input.FullName);
                 var nameKey = NormalizeName(firstName, lastName);
                 var status = "new";
@@ -386,7 +401,12 @@ namespace TipInAPI.Services
                 Guid? playerId = null;
                 var existingTeamIds = new HashSet<Guid>();
 
-                if (string.IsNullOrEmpty(firstName) || string.IsNullOrEmpty(lastName))
+                if (selectedTeamIds.Length == 0)
+                {
+                    status = "excluded";
+                    message = "This player will not be imported.";
+                }
+                else if (string.IsNullOrEmpty(firstName) || string.IsNullOrEmpty(lastName))
                 {
                     status = "invalid";
                     message = "A first and last name are required.";
@@ -435,7 +455,7 @@ namespace TipInAPI.Services
                         }
                         else
                         {
-                            var missingCount = teamIds.Count(teamId => !existingTeamIds.Contains(teamId));
+                            var missingCount = selectedTeamIds.Count(teamId => !existingTeamIds.Contains(teamId));
                             status = missingCount == 0 ? "alreadyAssigned" : "existing";
                             message = missingCount == 0
                                 ? "The player is already assigned to every selected team."
@@ -452,6 +472,7 @@ namespace TipInAPI.Services
                     status,
                     message,
                     playerId,
+                    selectedTeamIds,
                     existingTeamIds));
             }
 
@@ -461,34 +482,38 @@ namespace TipInAPI.Services
         private static PlayerImportPreviewResponse ToPreviewResponse(ImportPlan plan)
         {
             var allowedStatuses = new HashSet<string>(
-                new[] { "new", "existing", "alreadyAssigned" },
+                new[] { "new", "existing", "alreadyAssigned", "excluded" },
                 StringComparer.Ordinal);
 
             var rows = plan.Rows.Select(row =>
             {
-                var existing = plan.TeamIds.Where(row.ExistingTeamIds.Contains).ToArray();
-                var missing = plan.TeamIds.Where(teamId => !row.ExistingTeamIds.Contains(teamId)).ToArray();
+                var existing = row.TeamIds.Where(row.ExistingTeamIds.Contains).ToArray();
+                var missing = row.TeamIds.Where(teamId => !row.ExistingTeamIds.Contains(teamId)).ToArray();
                 return new PlayerImportPreviewRowResponse(
                     row.LineNumber,
                     row.Request.FullName.Trim(),
                     row.Status,
                     row.PlayerId,
+                    row.TeamIds,
                     existing,
                     missing,
                     row.Message);
             }).ToArray();
 
             var blockingIssueCount = plan.Rows.Count(row => !allowedStatuses.Contains(row.Status));
+            var hasIncludedPlayers = plan.Rows.Any(row => row.TeamIds.Count > 0);
             return new PlayerImportPreviewResponse(
                 plan.OrganizationId,
                 plan.TeamIds,
                 rows,
-                plan.Rows.Count(row => row.Status == "new"),
-                plan.Rows.Count(row => row.Status is "existing" or "alreadyAssigned"),
+                plan.Rows.Count(row => row.TeamIds.Count > 0 && row.Status == "new"),
+                plan.Rows.Count(row =>
+                    row.TeamIds.Count > 0 &&
+                    row.Status is "existing" or "alreadyAssigned"),
                 rows.Sum(row => row.MissingTeamIds.Count),
                 rows.Sum(row => row.ExistingTeamIds.Count),
                 blockingIssueCount,
-                blockingIssueCount == 0);
+                blockingIssueCount == 0 && hasIncludedPlayers);
         }
 
         private static (string FirstName, string LastName) ParseName(string? fullName)
@@ -532,6 +557,7 @@ namespace TipInAPI.Services
             string Status,
             string Message,
             Guid? PlayerId,
+            IReadOnlyList<Guid> TeamIds,
             IReadOnlySet<Guid> ExistingTeamIds);
 
         private sealed record ImportCandidate(

@@ -182,6 +182,51 @@ namespace TipInAPI.Tests
             Assert.Equal(2, repeated.AssignmentsSkipped);
         }
 
+        [Fact]
+        public async Task ImportUsesPerPlayerTeamSelectionsAndSkipsUnselectedPlayers()
+        {
+            using var db = new TestDatabase();
+            var service = new PlayerImportService(db.Factory);
+            var request = Request(
+                new[] { db.HostTeamId, db.HostTeam2Id },
+                new PlayerImportRowRequest
+                {
+                    FullName = "Alex Smith",
+                    TeamIds = new List<Guid> { db.HostTeamId, db.HostTeam2Id }
+                },
+                new PlayerImportRowRequest
+                {
+                    FullName = "Jordan Lee",
+                    TeamIds = new List<Guid> { db.HostTeam2Id }
+                },
+                new PlayerImportRowRequest
+                {
+                    FullName = "Casey Brown",
+                    TeamIds = new List<Guid>()
+                });
+
+            var preview = await service.PreviewAsync(request, CancellationToken.None);
+
+            Assert.True(preview.CanImport);
+            Assert.Equal(2, preview.NewPlayerCount);
+            Assert.Equal(3, preview.AssignmentCount);
+            Assert.Equal("excluded", preview.Players[2].Status);
+
+            var result = await service.ImportAsync(request, CancellationToken.None);
+
+            Assert.Equal(2, result.PlayersCreated);
+            Assert.Equal(3, result.AssignmentsAdded);
+            Assert.Equal(0, db.Scalar<int>(
+                "SELECT COUNT(*) FROM Players WHERE OrganizationId = @orgId AND FirstName = 'Casey' AND LastName = 'Brown'",
+                new { orgId = db.HostOrgId }));
+            Assert.Equal(1, db.Scalar<int>(
+                @"SELECT COUNT(*)
+                  FROM PlayerTeams pt
+                  INNER JOIN Players p ON p.PlayerId = pt.PlayerId
+                  WHERE p.FirstName = 'Jordan' AND p.LastName = 'Lee' AND pt.TeamId = @teamId",
+                new { teamId = db.HostTeam2Id }));
+        }
+
         private static PlayerImportRequest Request(
             IReadOnlyCollection<Guid> teamIds,
             params PlayerImportRowRequest[] players) =>
