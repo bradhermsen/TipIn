@@ -1,6 +1,21 @@
 import { api, getSession } from "./api.js";
 import { esc } from "./ui.js";
 
+export function compatibleCoachTeams(teams, currentTeamId) {
+  const current = teams.find((team) => team.teamId === currentTeamId);
+  if (!current) return [];
+  if (!current.organizationId || !current.seasonId) return [current];
+
+  const teamType = (current.teamType || "").trim().toLocaleLowerCase();
+  return teams
+    .filter((team) =>
+      team.organizationId === current.organizationId
+      && team.seasonId === current.seasonId
+      && (team.teamType || "").trim().toLocaleLowerCase() === teamType)
+    .sort((a, b) =>
+      (a.teamDisplayName || "").localeCompare(b.teamDisplayName || ""));
+}
+
 // Header with the team name and navigation tabs
 export async function teamHeader(teamId, active) {
   let name = "Team";

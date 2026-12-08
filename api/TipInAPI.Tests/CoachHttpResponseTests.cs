@@ -225,6 +225,36 @@ namespace TipInAPI.Tests
             Assert.Equal(HttpStatusCode.Unauthorized, (await functions.UpdateAssistant(request, Guid.NewGuid(), 1)).StatusCode);
         }
 
+        [Fact]
+        public async Task CoachRosterAdd_RejectsAnUnassignedDestinationTeam()
+        {
+            using var db = new TestDatabase();
+            using var services = CreateServices();
+            var coach = db.AddCoach(db.HostTeamId);
+            var functions = new CoachRosterFunctions(
+                new CoachRosterService(db.Factory),
+                new TestAuthorization(coach, "Coach"),
+                new TeamAuthorizationService(db.Factory),
+                new CoachTeamsService(new CoachTeamsRepository(db.Factory)));
+            var request = new TestRequest(new TestContext(services));
+            request.Headers.Add("Authorization", "Bearer fixture");
+            await JsonSerializer.SerializeAsync(
+                request.Body,
+                new
+                {
+                    firstName = "Ava",
+                    lastName = "Larsen",
+                    teamIds = new[] { db.HostTeamId, db.HostTeam2Id }
+                });
+            request.Body.Position = 0;
+
+            var response = await functions.Add(request, db.HostTeamId);
+
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Empty(await new CoachRosterService(db.Factory).GetRosterAsync(db.HostTeamId));
+            Assert.Empty(await new CoachRosterService(db.Factory).GetRosterAsync(db.HostTeam2Id));
+        }
+
         private sealed class TestAuthorization : IAuthorizationService
         {
             private readonly Guid _user;

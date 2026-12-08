@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { rosterTable, sortRoster } from "../js/players.js";
+import { compatibleCoachTeams } from "../js/team.js";
 
 test("print roster uses the separate supplied logo without replacing site branding", () => {
   const source = readFileSync(new URL("../js/players.js", import.meta.url), "utf8");
@@ -38,4 +39,19 @@ test("roster sorting uses team jersey then last and first names", () => {
     { jerseyNumber: 2, firstName: "B", lastName: "Other" },
   ].sort(sortRoster);
   assert.deepEqual(rows.map(p => p.firstName), ["B", "A", "Z", "A"]);
+});
+
+test("multi-team roster choices stay within the coach's compatible assigned teams", () => {
+  const teams = [
+    { teamId: "jv", organizationId: "org", seasonId: "season", teamType: "Boys", teamDisplayName: "West JV" },
+    { teamId: "varsity", organizationId: "org", seasonId: "season", teamType: "Boys", teamDisplayName: "West Varsity" },
+    { teamId: "girls", organizationId: "org", seasonId: "season", teamType: "Girls", teamDisplayName: "West Girls" },
+    { teamId: "old", organizationId: "org", seasonId: "old", teamType: "Boys", teamDisplayName: "West Old" },
+    { teamId: "other", organizationId: "other", seasonId: "season", teamType: "Boys", teamDisplayName: "East JV" },
+  ];
+
+  assert.deepEqual(
+    compatibleCoachTeams(teams, "jv").map((team) => team.teamId),
+    ["jv", "varsity"],
+  );
 });

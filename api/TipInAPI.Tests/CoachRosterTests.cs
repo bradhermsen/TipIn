@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using TipInAPI.Services;
@@ -70,6 +71,30 @@ namespace TipInAPI.Tests
             Assert.Equal(12, row.JerseyNumber);
             Assert.Equal(_db.HostOrgId, _db.Scalar<Guid>("SELECT OrganizationId FROM Players WHERE PlayerId = @id", new { id = row.PlayerId }));
             Assert.Equal(1, _db.Scalar<int>("SELECT COUNT(*) FROM RosterAuditLog WHERE TeamId = @t AND Action = 'AddPlayer'", new { t = _db.HostTeamId }));
+        }
+
+        [Fact]
+        public async Task AddNewPlayer_AssignsEverySelectedCompatibleTeam()
+        {
+            var result = await _roster.AddPlayerAsync(
+                _actor,
+                _db.HostTeamId,
+                new AddRosterPlayerRequest
+                {
+                    FirstName = "Ava",
+                    LastName = "Larsen",
+                    Grade = 10,
+                    JerseyNumber = 12,
+                    Position = "F",
+                    TeamIds = new List<Guid> { _db.HostTeamId, _db.HostTeam2Id }
+                });
+
+            Assert.Equal(CoachRosterOutcome.Ok, result.Outcome);
+            Assert.Single(await _roster.GetRosterAsync(_db.HostTeamId));
+            Assert.Single(await _roster.GetRosterAsync(_db.HostTeam2Id));
+            Assert.Equal(2, _db.Scalar<int>(
+                "SELECT COUNT(*) FROM RosterAuditLog WHERE PlayerId = @id AND Action = 'AddPlayer'",
+                new { id = PlayerId(result) }));
         }
 
         [Theory]
@@ -163,6 +188,53 @@ namespace TipInAPI.Tests
             var result = await _roster.AddPlayerAsync(_actor, _db.HostTeamId, new AddRosterPlayerRequest { ExistingPlayerId = playerId });
 
             Assert.Equal(CoachRosterOutcome.Invalid, result.Outcome);
+        }
+
+        [Fact]
+        public async Task AddExistingPlayer_AlreadyOnCurrentRoster_AddsOtherSelectedTeam()
+        {
+            var playerId = _db.AddPlayer(
+                _db.HostOrgId,
+                "Mia",
+                "Holt",
+                9,
+                onTeam: _db.HostTeamId);
+
+            var result = await _roster.AddPlayerAsync(
+                _actor,
+                _db.HostTeamId,
+                new AddRosterPlayerRequest
+                {
+                    ExistingPlayerId = playerId,
+                    JerseyNumber = 22,
+                    Position = "D",
+                    TeamIds = new List<Guid> { _db.HostTeamId, _db.HostTeam2Id }
+                });
+
+            Assert.Equal(CoachRosterOutcome.Ok, result.Outcome);
+            Assert.Equal(9, Assert.Single(await _roster.GetRosterAsync(_db.HostTeamId)).JerseyNumber);
+            Assert.Equal(22, Assert.Single(await _roster.GetRosterAsync(_db.HostTeam2Id)).JerseyNumber);
+            Assert.Equal(1, _db.Scalar<int>(
+                "SELECT COUNT(*) FROM RosterAuditLog WHERE PlayerId = @id AND TeamId = @teamId AND Action = 'AddExistingPlayer'",
+                new { id = playerId, teamId = _db.HostTeam2Id }));
+        }
+
+        [Fact]
+        public async Task AddPlayer_RejectsTeamsOutsideCurrentTeamScope()
+        {
+            var result = await _roster.AddPlayerAsync(
+                _actor,
+                _db.HostTeamId,
+                new AddRosterPlayerRequest
+                {
+                    FirstName = "Ava",
+                    LastName = "Larsen",
+                    TeamIds = new List<Guid> { _db.HostTeamId, _db.OtherTeamId }
+                });
+
+            Assert.Equal(CoachRosterOutcome.Invalid, result.Outcome);
+            Assert.Empty(await _roster.GetRosterAsync(_db.HostTeamId));
+            Assert.Empty(await _roster.GetRosterAsync(_db.OtherTeamId));
         }
 
         [Fact]
