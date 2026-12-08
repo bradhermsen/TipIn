@@ -19,6 +19,11 @@ let rmSort = { field: null, direction: "asc" };
 let teamsSort = { field: null, direction: "asc" };
 let rmSearch = "";
 let rmFilters = { position: "", shoots: "", status: "" };
+let rosterImportState = {
+  rows: [],
+  preview: null,
+  managerBackup: null,
+};
 
 let globalFilters = {
   search: "",
@@ -812,7 +817,11 @@ activeRosterModal = null;
 // =========================================================
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    closeActiveModal();
+    if (activeRosterModal?.modal?.id === "rosterImportModal") {
+      closeRosterImportModal();
+    } else {
+      closeActiveModal();
+    }
   }
 });
 
@@ -826,7 +835,11 @@ document.addEventListener("click", (e) => {
 
   // If clicking the overlay (not the modal), close it
   if (e.target === overlay) {
-    closeActiveModal();
+    if (modal.id === "rosterImportModal") {
+      closeRosterImportModal();
+    } else {
+      closeActiveModal();
+    }
   }
 });
 
@@ -929,31 +942,8 @@ async function saveSelectedPlayers() {
 saveBtn.textContent = "Adding...";
     saveBtn.disabled = true;
 
-    let successCount = 0;
-    let failureCount = 0;
-
-    // Create roster entries for each selected player
-    for (const checkbox of checkedBoxes) {
-      const playerId = checkbox.dataset.playerId;
-      const playerName = checkbox.dataset.playerName;
-
-      try {
-        const payload = {
-          teamId: teamId,
-          playerId: playerId,
-          position: null,  // Use player's default position
-          jerseyNumber: null,
-          gamedayStatus: "Active",
-          isActive: true,
-        };
-
-const response = await RosterApi.create(payload);
-successCount++;
-      } catch (err) {
-        console.error(`❌ Failed to add ${playerName}:`, err);
-        failureCount++;
-      }
-    }
+    const playerIds = [...checkedBoxes].map((checkbox) => checkbox.dataset.playerId);
+    const result = await RosterApi.assignPlayersToTeams(playerIds, [teamId]);
 
 // Close add modal
     closeActiveModal();
@@ -971,11 +961,12 @@ await fetchRosterFresh(teamId);
     saveBtn.textContent = originalText;
     saveBtn.disabled = false;
 
-    if (failureCount === 0) {
-      showMessage(`Successfully added ${successCount} player${successCount !== 1 ? 's' : ''}`, "success", 3500);
-    } else {
-      showMessage(`Added ${successCount} player${successCount !== 1 ? 's' : ''} | Failed: ${failureCount}`, "warning", 4000);
-    }
+    showMessage(
+      `Added ${result.assignmentsAdded} player assignment(s); ` +
+      `${result.assignmentsSkipped} already existed.`,
+      "success",
+      3500,
+    );
 
   } catch (error) {
     console.error("❌ Save failed:", error);
@@ -1163,104 +1154,6 @@ function normalizeRosterPosition(value) {
   return null;
 }
 
-function splitFullName(value) {
-  const clean = (value ?? "").toString().trim().replace(/\s+/g, " ");
-  if (!clean) return { firstName: "", lastName: "" };
-
-  const parts = clean.split(" ");
-  return {
-    firstName: parts[0] || "",
-    lastName: parts.slice(1).join(" "),
-  };
-}
-
-function normalizeNameKey(value) {
-  return (value ?? "")
-    .toString()
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-}
-
-function normalizeGuidKey(value) {
-  return (value ?? "").toString().trim().toLowerCase();
-}
-
-async function fetchTeamRosterNow(teamId) {
-  const res = await authFetch(`/teams/${teamId}/roster`);
-  if (!res.ok) {
-    throw new Error(`Failed to refresh roster (HTTP ${res.status})`);
-  }
-  const payload = await res.json();
-  return Array.isArray(payload) ? payload : payload?.data || payload?.entries || [];
-}
-
-async function createPlayerForRosterUpload(teamId, teamOrganizationId, row) {
-  const { firstName, lastName } = splitFullName(row.fullname);
-  if (!firstName) {
-    throw new Error("fullName is required.");
-  }
-
-  const parsedJersey = Number.parseInt(row.jerseynumber, 10);
-  const parsedGrade = Number.parseInt(row.grade, 10);
-  const position = normalizeRosterPosition(row.position) || null;
-
-  const createPayload = {
-    firstName,
-    lastName,
-    position,
-    jerseyNumber: Number.isFinite(parsedJersey) ? parsedJersey : null,
-    grade: Number.isFinite(parsedGrade) ? parsedGrade : null,
-    organizationId: teamOrganizationId || null,
-    teamIds: [teamId],
-    isActive: true,
-  };
-
-  const res = await authFetch(`/players`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(createPayload),
-  });
-
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const errBody = await res.json();
-      detail = errBody?.error || JSON.stringify(errBody);
-    } catch {
-      try {
-        detail = await res.text();
-      } catch {
-        // keep default detail
-      }
-    }
-
-    if (res.status === 403) {
-      detail = "Permission denied creating players. Requires OrgAdmin or SuperAdmin.";
-    }
-
-    throw new Error(detail);
-  }
-
-  const createResult = await res.json().catch(() => ({}));
-  const playerId =
-    createResult?.id ||
-    createResult?.playerId ||
-    createResult?.player?.id ||
-    "";
-
-  if (!playerId) {
-    throw new Error("Player created but response did not include an id.");
-  }
-
-  return {
-    playerId,
-    position,
-    jerseyNumber: Number.isFinite(parsedJersey) ? parsedJersey : null,
-    grade: Number.isFinite(parsedGrade) ? parsedGrade : null,
-  };
-}
-
 function downloadRosterSampleCsv() {
   const sample = [
     "fullName,position,jerseyNumber,grade",
@@ -1280,84 +1173,261 @@ function downloadRosterSampleCsv() {
   URL.revokeObjectURL(url);
 }
 
-function showRosterImportSummaryModal(summary) {
-  const overlayId = "rosterImportSummaryOverlay";
-  const existing = document.getElementById(overlayId);
-  if (existing) {
-    existing.remove();
+function escapeRosterImportHtml(value) {
+  return (value ?? "")
+    .toString()
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function getRosterImportEligibleTeams(selectedTeam) {
+  if (!selectedTeam) return [];
+
+  const selectedType = (selectedTeam.teamType || "").toString().trim().toLowerCase();
+  return allTeams
+    .filter((team) =>
+      team.organizationId === selectedTeam.organizationId &&
+      team.seasonId === selectedTeam.seasonId &&
+      (team.teamType || "").toString().trim().toLowerCase() === selectedType)
+    .sort((a, b) => {
+      const aLabel = `${a.name || ""} ${a.levelName || ""}`;
+      const bLabel = `${b.name || ""} ${b.levelName || ""}`;
+      return aLabel.localeCompare(bLabel);
+    });
+}
+
+function getSelectedRosterImportTeamIds() {
+  return [...document.querySelectorAll(".roster-import-team:checked")]
+    .map((checkbox) => checkbox.value)
+    .filter(Boolean);
+}
+
+function buildRosterImportPlayers(rows) {
+  return rows.map((row) => {
+    const jerseyNumber = Number.parseInt(row.jerseynumber, 10);
+    const grade = Number.parseInt(row.grade, 10);
+    return {
+      fullName: (row.fullname || "").toString().trim(),
+      position: normalizeRosterPosition(row.position),
+      jerseyNumber: Number.isFinite(jerseyNumber) ? jerseyNumber : null,
+      grade: Number.isFinite(grade) ? grade : null,
+    };
+  });
+}
+
+function resetRosterImportPreview() {
+  rosterImportState.preview = null;
+  const summary = document.getElementById("rosterImportPreviewSummary");
+  const rows = document.getElementById("rosterImportPreviewRows");
+  const action = document.getElementById("rosterImportAction");
+  if (summary) {
+    summary.textContent = "Select the destination teams, then preview the import.";
   }
+  if (rows) rows.innerHTML = "";
+  if (action) {
+    action.textContent = "Preview Import";
+    action.disabled = false;
+  }
+}
 
-  const addedItems = (summary.added || [])
-    .map((item) => `<li>Line ${item.line}: ${item.name}</li>`)
-    .join("");
+function renderRosterImportPreview(preview) {
+  const summary = document.getElementById("rosterImportPreviewSummary");
+  const rows = document.getElementById("rosterImportPreviewRows");
+  const action = document.getElementById("rosterImportAction");
+  if (!summary || !rows || !action) return;
 
-  const skippedItems = (summary.skipped || [])
-    .map((item) => `<li>Line ${item.line}: ${item.name} (${item.reason})</li>`)
-    .join("");
+  summary.className = preview.canImport ? "nf-success-state" : "nf-empty-state";
+  summary.textContent = preview.canImport
+    ? `${preview.newPlayerCount} new player(s), ${preview.existingPlayerCount} existing player(s), ` +
+      `${preview.assignmentCount} assignment(s) to add, ${preview.alreadyAssignedCount} already assigned.`
+    : `${preview.blockingIssueCount} row(s) must be corrected before importing.`;
 
-  const failedItems = (summary.failed || [])
-    .map((item) => `<li>Line ${item.line}: ${item.name} (${item.reason})</li>`)
-    .join("");
+  const statusLabels = {
+    new: "New player",
+    existing: "Existing player",
+    alreadyAssigned: "Already assigned",
+    ambiguous: "Ambiguous",
+    gradeConflict: "Grade conflict",
+    inactive: "Inactive player",
+    duplicate: "Duplicate row",
+    invalid: "Invalid",
+  };
 
-  const overlay = document.createElement("div");
-  overlay.id = overlayId;
-  overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;z-index:12000;";
-
-  overlay.innerHTML = `
-    <div style="width:min(860px,95vw);max-height:88vh;overflow:auto;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#e2e8f0;box-shadow:0 12px 36px rgba(0,0,0,.45);">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #334155;">
-        <h3 style="margin:0;font-size:18px;color:#f8fafc;">Roster Upload Summary</h3>
-        <button id="rosterImportSummaryCloseX" style="background:none;border:none;color:#cbd5e1;font-size:22px;cursor:pointer;line-height:1;">×</button>
-      </div>
-
-      <div style="padding:14px 16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
-        <div style="background:#052e16;border:1px solid #14532d;border-radius:8px;padding:10px;">
-          <div style="font-size:12px;color:#86efac;">Added</div>
-          <div style="font-size:22px;font-weight:700;color:#dcfce7;">${summary.added.length}</div>
-        </div>
-        <div style="background:#3f2f00;border:1px solid #a16207;border-radius:8px;padding:10px;">
-          <div style="font-size:12px;color:#fcd34d;">Skipped</div>
-          <div style="font-size:22px;font-weight:700;color:#fef3c7;">${summary.skipped.length}</div>
-        </div>
-        <div style="background:#450a0a;border:1px solid #991b1b;border-radius:8px;padding:10px;">
-          <div style="font-size:12px;color:#fca5a5;">Failed</div>
-          <div style="font-size:22px;font-weight:700;color:#fee2e2;">${summary.failed.length}</div>
-        </div>
-      </div>
-
-      <div style="padding:0 16px 16px;display:grid;grid-template-columns:1fr;gap:12px;">
-        <div>
-          <div style="font-weight:600;margin-bottom:6px;color:#86efac;">Added Players</div>
-          <ul style="margin:0;padding-left:18px;max-height:160px;overflow:auto;">${addedItems || "<li>None</li>"}</ul>
-        </div>
-        <div>
-          <div style="font-weight:600;margin-bottom:6px;color:#fcd34d;">Skipped Rows</div>
-          <ul style="margin:0;padding-left:18px;max-height:160px;overflow:auto;">${skippedItems || "<li>None</li>"}</ul>
-        </div>
-        <div>
-          <div style="font-weight:600;margin-bottom:6px;color:#fca5a5;">Failed Rows</div>
-          <ul style="margin:0;padding-left:18px;max-height:200px;overflow:auto;">${failedItems || "<li>None</li>"}</ul>
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;padding:12px 16px;border-top:1px solid #334155;">
-        <button id="rosterImportSummaryClose" class="nf-btn nf-btn-primary">Close</button>
-      </div>
-    </div>
+  rows.innerHTML = `
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Line</th>
+          <th>Player</th>
+          <th>Status</th>
+          <th>Result</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${preview.players.map((player) => `
+          <tr>
+            <td>${player.lineNumber}</td>
+            <td>${escapeRosterImportHtml(player.fullName)}</td>
+            <td>${escapeRosterImportHtml(statusLabels[player.status] || player.status)}</td>
+            <td>${escapeRosterImportHtml(player.message)}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
   `;
 
-  const close = () => overlay.remove();
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) {
-      close();
+  action.textContent = preview.canImport ? "Import Players" : "Preview Import";
+  action.disabled = !preview.canImport;
+}
+
+function closeRosterImportModal() {
+  closeModal("rosterImportModalOverlay", "rosterImportModal");
+  if (rosterImportState.managerBackup) {
+    restoreModalState(rosterImportState.managerBackup);
+  }
+  rosterImportState = {
+    rows: [],
+    preview: null,
+    managerBackup: null,
+  };
+}
+
+async function previewRosterImport() {
+  const teamIds = getSelectedRosterImportTeamIds();
+  if (teamIds.length === 0) {
+    showMessage("Select at least one destination team.", "warning", 3000);
+    return;
+  }
+
+  const action = document.getElementById("rosterImportAction");
+  if (action) {
+    action.disabled = true;
+    action.textContent = "Previewing...";
+  }
+
+  try {
+    const preview = await RosterApi.previewPlayerImport(
+      teamIds,
+      buildRosterImportPlayers(rosterImportState.rows),
+    );
+    rosterImportState.preview = preview;
+    renderRosterImportPreview(preview);
+  } catch (error) {
+    console.error("Roster import preview failed:", error);
+    resetRosterImportPreview();
+    showMessage(error.message || "Failed to preview roster import.", "error", 4500);
+  }
+}
+
+async function applyRosterImport() {
+  const preview = rosterImportState.preview;
+  if (!preview?.canImport) {
+    await previewRosterImport();
+    return;
+  }
+
+  const teamIds = getSelectedRosterImportTeamIds();
+  if (teamIds.length === 0) {
+    resetRosterImportPreview();
+    showMessage("Select at least one destination team.", "warning", 3000);
+    return;
+  }
+
+  const action = document.getElementById("rosterImportAction");
+  if (action) {
+    action.disabled = true;
+    action.textContent = "Importing...";
+  }
+
+  try {
+    const result = await RosterApi.importPlayers(
+      teamIds,
+      buildRosterImportPlayers(rosterImportState.rows),
+    );
+
+    teamIds.forEach((teamId) => {
+      delete rosterCache[teamId];
+    });
+
+    if (window.currentRosterTeamId) {
+      await fetchRosterFresh(window.currentRosterTeamId);
     }
+
+    showMessage(
+      `Import complete. Created ${result.playersCreated}, matched ${result.existingPlayersMatched}, ` +
+      `added ${result.assignmentsAdded} assignment(s), skipped ${result.assignmentsSkipped}.`,
+      "success",
+      5000,
+    );
+    closeRosterImportModal();
+  } catch (error) {
+    console.error("Roster import failed:", error);
+    if (action) {
+      action.disabled = false;
+      action.textContent = "Import Players";
+    }
+    showMessage(error.message || "Roster import failed.", "error", 5000);
+  }
+}
+
+function openRosterImportModal(rows, selectedTeam) {
+  const eligibleTeams = getRosterImportEligibleTeams(selectedTeam);
+  const teamContainer = document.getElementById("rosterImportTeams");
+  const action = document.getElementById("rosterImportAction");
+  const cancel = document.getElementById("rosterImportCancel");
+  const closeX = document.getElementById("rosterImportCloseX");
+
+  if (!teamContainer || !action || !cancel || !closeX) {
+    throw new Error("Roster import modal is not available.");
+  }
+
+  if (eligibleTeams.length === 0) {
+    throw new Error("No eligible destination teams were found.");
+  }
+
+  rosterImportState = {
+    rows,
+    preview: null,
+    managerBackup: activeRosterModal,
+  };
+
+  teamContainer.innerHTML = eligibleTeams.map((team) => {
+    const label = [team.name, team.teamType, team.levelName]
+      .map((value) => (value || "").toString().trim())
+      .filter(Boolean)
+      .join(" ");
+    return `
+      <label class="team-toggle-row">
+        <input
+          type="checkbox"
+          class="roster-import-team"
+          value="${team.teamId}"
+          ${team.teamId === selectedTeam.teamId ? "checked" : ""}
+        />
+        <span class="label-text">${escapeRosterImportHtml(label)}</span>
+      </label>
+    `;
+  }).join("");
+
+  document.querySelectorAll(".roster-import-team").forEach((checkbox) => {
+    checkbox.onchange = resetRosterImportPreview;
   });
 
-  document.body.appendChild(overlay);
-  const closeBtn = document.getElementById("rosterImportSummaryClose");
-  const closeX = document.getElementById("rosterImportSummaryCloseX");
-  if (closeBtn) closeBtn.onclick = close;
-  if (closeX) closeX.onclick = close;
+  action.onclick = () => {
+    if (rosterImportState.preview?.canImport) {
+      applyRosterImport();
+    } else {
+      previewRosterImport();
+    }
+  };
+  cancel.onclick = closeRosterImportModal;
+  closeX.onclick = closeRosterImportModal;
+
+  resetRosterImportPreview();
+  openModal("rosterImportModalOverlay", "rosterImportModal");
 }
 
 async function importRosterFromCsvFile(file) {
@@ -1402,146 +1472,12 @@ async function importRosterFromCsvFile(file) {
       return;
     }
 
-    const selectedTeam = allTeams.find((t) => t.teamId === teamId) || null;
-    const teamOrganizationId = selectedTeam?.organizationId || null;
-
-    // Build lookup sets once so upload can dedupe before creating records.
-    const existingRoster = rosterCache[teamId] || [];
-    const existingRosterNames = new Set(
-      existingRoster
-        .map((entry) =>
-          normalizeNameKey(
-            entry.fullName || `${entry.firstName ?? ""} ${entry.lastName ?? ""}`.trim(),
-          ),
-        )
-        .filter(Boolean),
-    );
-    const existingRosterPlayerIds = new Set(
-      existingRoster
-        .map((entry) => normalizeGuidKey(entry.playerId ?? entry.PlayerId))
-        .filter(Boolean),
-    );
-
-    const availablePlayers = await RosterApi.getAvailablePlayersForTeam(teamId);
-    const availablePlayersByName = new Map();
-    (availablePlayers || []).forEach((player) => {
-      const key = normalizeNameKey(
-        player.fullName || `${player.firstName ?? ""} ${player.lastName ?? ""}`.trim(),
-      );
-      if (key && !availablePlayersByName.has(key)) {
-        availablePlayersByName.set(key, player);
-      }
-    });
-
-    const csvSeenNames = new Set();
-
-    const summary = {
-      added: [],
-      skipped: [],
-      failed: [],
-    };
-
-    for (let index = 0; index < rows.length; index++) {
-      const row = rows[index];
-      const lineNumber = index + 2;
-
-      const fullName = (row.fullname || "").toString().trim();
-      const fullNameKey = normalizeNameKey(fullName);
-      if (!fullName) {
-        summary.failed.push({ line: lineNumber, name: "(blank)", reason: "fullName is required" });
-        continue;
-      }
-
-      if (existingRosterNames.has(fullNameKey)) {
-        summary.skipped.push({ line: lineNumber, name: fullName, reason: "already on roster" });
-        continue;
-      }
-
-      if (csvSeenNames.has(fullNameKey)) {
-        summary.skipped.push({ line: lineNumber, name: fullName, reason: "duplicate row in CSV" });
-        continue;
-      }
-
-      try {
-        let playerId = "";
-        let resolvedPosition = normalizeRosterPosition(row.position) || null;
-        const parsedJersey = Number.parseInt(row.jerseynumber, 10);
-        const resolvedJersey = Number.isFinite(parsedJersey) ? parsedJersey : null;
-        const parsedGrade = Number.parseInt(row.grade, 10);
-        const resolvedGrade = Number.isFinite(parsedGrade) ? parsedGrade : null;
-
-        const existingAvailablePlayer = availablePlayersByName.get(fullNameKey);
-        if (existingAvailablePlayer?.playerId) {
-          playerId = existingAvailablePlayer.playerId;
-          resolvedPosition =
-            resolvedPosition || normalizeRosterPosition(existingAvailablePlayer.position) || null;
-        } else {
-          const createdPlayer = await createPlayerForRosterUpload(
-            teamId,
-            teamOrganizationId,
-            row,
-          );
-          playerId = createdPlayer.playerId;
-          resolvedPosition = createdPlayer.position;
-        }
-
-        const payload = {
-          teamId,
-          playerId,
-          position: resolvedPosition,
-          jerseyNumber: resolvedJersey,
-          grade: resolvedGrade,
-          gamedayStatus: "Active",
-          isActive: true,
-        };
-
-        const playerIdKey = normalizeGuidKey(playerId);
-        if (existingRosterPlayerIds.has(playerIdKey)) {
-          summary.skipped.push({ line: lineNumber, name: fullName, reason: "player already on roster" });
-          existingRosterNames.add(fullNameKey);
-          csvSeenNames.add(fullNameKey);
-          continue;
-        }
-
-        // Defensive re-check: player creation with team assignment can materialize roster rows server-side.
-        const latestRoster = await fetchTeamRosterNow(teamId);
-        const alreadyOnRoster = latestRoster.some(
-          (entry) => normalizeGuidKey(entry.playerId ?? entry.PlayerId) === playerIdKey,
-        );
-
-        if (alreadyOnRoster) {
-          existingRosterPlayerIds.add(playerIdKey);
-          summary.skipped.push({ line: lineNumber, name: fullName, reason: "player was already materialized on roster" });
-          existingRosterNames.add(fullNameKey);
-          csvSeenNames.add(fullNameKey);
-          continue;
-        }
-
-        await RosterApi.create(payload);
-        existingRosterPlayerIds.add(playerIdKey);
-        existingRosterNames.add(fullNameKey);
-        csvSeenNames.add(fullNameKey);
-        summary.added.push({ line: lineNumber, name: fullName });
-      } catch (error) {
-        summary.failed.push({
-          line: lineNumber,
-          name: fullName,
-          reason: error?.message || "failed to create player/roster entry",
-        });
-      }
+    const selectedTeam = allTeams.find((team) => team.teamId === teamId) || null;
+    if (!selectedTeam) {
+      throw new Error("The selected team could not be found.");
     }
 
-    await fetchRosterFresh(teamId);
-
-    const addedCount = summary.added.length;
-    const skippedCount = summary.skipped.length;
-    const failedCount = summary.failed.length;
-    showMessage(
-      `Import finished. Added ${addedCount}, skipped ${skippedCount}, failed ${failedCount}.`,
-      failedCount > 0 ? "warning" : "success",
-      3500,
-    );
-    showRosterImportSummaryModal(summary);
+    openRosterImportModal(rows, selectedTeam);
   } catch (error) {
     console.error("Roster CSV upload failed:", error);
     showMessage("Roster CSV upload failed. Please verify the file format.", "error", 4500);
