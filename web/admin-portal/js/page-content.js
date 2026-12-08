@@ -1291,6 +1291,38 @@ window.PageContentRegistry.rostersModals = () => `
     </div>
   </div>
 
+  <div id="rosterImportModalOverlay" class="nf-modal-overlay">
+    <div id="rosterImportModal" class="nf-modal large">
+      <div class="nf-modal-header">
+        <h2>Import Players to Teams</h2>
+        <button id="rosterImportCloseX" class="modal-close">×</button>
+      </div>
+
+      <div class="nf-modal-body" style="display:block;">
+        <div class="full-width-section">
+          <h3 class="section-header">Destination Teams</h3>
+          <p>Select every team that should receive this player list. Existing assignments are preserved.</p>
+          <div id="rosterImportTeams" class="teams-toggle-list"></div>
+        </div>
+
+        <hr class="section-divider full-width-section" />
+
+        <div class="full-width-section">
+          <h3 class="section-header">Import Preview</h3>
+          <div id="rosterImportPreviewSummary" class="nf-empty-state">
+            Select the destination teams, then preview the import.
+          </div>
+          <div id="rosterImportPreviewRows" style="max-height:360px; overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <div class="nf-modal-footer">
+        <button id="rosterImportCancel" class="nf-btn nf-btn-secondary">Cancel</button>
+        <button id="rosterImportAction" class="nf-btn nf-btn-primary">Preview Import</button>
+      </div>
+    </div>
+  </div>
+
 `;
 
 //=================================================================

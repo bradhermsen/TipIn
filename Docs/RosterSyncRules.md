@@ -95,6 +95,25 @@ These fields are team-specific and never sync to Players:
 
 ---
 
+## Admin Multi-Team Assignment
+
+The Admin roster CSV import can target multiple teams in the same organization,
+season, and team type. It previews every row before writing data and:
+
+- matches existing players within the organization by normalized name, using grade
+  to disambiguate when possible
+- blocks duplicate CSV rows, ambiguous identities, grade conflicts, and inactive
+  identity collisions
+- creates each new player once
+- adds only missing `PlayerTeams` assignments
+- preserves existing assignments and active team-specific roster data
+- restores a soft-deleted roster entry when that player is assigned again
+
+The Manage Roster **Add Players** action uses the same additive assignment path.
+Repeating either operation is idempotent and does not create duplicate assignments.
+
+---
+
 ## Summary
 
 Players controls global identity.  

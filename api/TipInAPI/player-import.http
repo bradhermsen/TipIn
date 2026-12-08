@@ -1,0 +1,71 @@
+@baseUrl = http://localhost:7071/api
+@token = replace-with-superadmin-or-orgadmin-token
+@jvTeamId = 00000000-0000-0000-0000-000000000001
+@varsityTeamId = 00000000-0000-0000-0000-000000000002
+
+### Preview a multi-team player import
+POST {{baseUrl}}/players/import-preview
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "teamIds": [
+    "{{jvTeamId}}",
+    "{{varsityTeamId}}"
+  ],
+  "players": [
+    {
+      "fullName": "Alex Smith",
+      "position": "F",
+      "jerseyNumber": 12,
+      "grade": 10
+    },
+    {
+      "fullName": "Jordan Lee",
+      "position": "D",
+      "jerseyNumber": 4,
+      "grade": 11
+    }
+  ]
+}
+
+### Apply a validated multi-team player import
+POST {{baseUrl}}/players/import
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "teamIds": [
+    "{{jvTeamId}}",
+    "{{varsityTeamId}}"
+  ],
+  "players": [
+    {
+      "fullName": "Alex Smith",
+      "position": "F",
+      "jerseyNumber": 12,
+      "grade": 10
+    },
+    {
+      "fullName": "Jordan Lee",
+      "position": "D",
+      "jerseyNumber": 4,
+      "grade": 11
+    }
+  ]
+}
+
+### Assign existing players to multiple teams without removing current assignments
+POST {{baseUrl}}/players/team-assignments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "playerIds": [
+    "00000000-0000-0000-0000-000000000003"
+  ],
+  "teamIds": [
+    "{{jvTeamId}}",
+    "{{varsityTeamId}}"
+  ]
+}

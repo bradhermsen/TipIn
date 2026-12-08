@@ -84,4 +84,49 @@ if (!res.ok) {
     const players = Array.isArray(data) ? data : data.data || data.players || [];
 return players;
   },
+
+  async previewPlayerImport(teamIds, players) {
+    const res = await authFetch(`/players/import-preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ teamIds, players }),
+    });
+
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({ error: "Unknown error" }));
+      throw new Error(errorData.error || "Failed to preview player import");
+    }
+
+    return await res.json();
+  },
+
+  async importPlayers(teamIds, players) {
+    const res = await authFetch(`/players/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ teamIds, players }),
+    });
+
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({ error: "Unknown error" }));
+      throw new Error(errorData.error || "Failed to import players");
+    }
+
+    return await res.json();
+  },
+
+  async assignPlayersToTeams(playerIds, teamIds) {
+    const res = await authFetch(`/players/team-assignments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playerIds, teamIds }),
+    });
+
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({ error: "Unknown error" }));
+      throw new Error(errorData.error || "Failed to assign players");
+    }
+
+    return await res.json();
+  },
 };

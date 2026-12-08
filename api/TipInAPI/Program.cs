@@ -63,6 +63,7 @@ var host = new HostBuilder()
         services.AddScoped<ILevelsService, LevelsService>();
         services.AddScoped<ISeasonsService, SeasonsService>();
         services.AddScoped<IPlayersService, PlayersService>();
+        services.AddScoped<IPlayerImportService, PlayerImportService>();
         services.AddScoped<IRosterEntriesService, RosterEntriesService>();
         services.AddScoped<IGameService, GameService>();
         services.AddScoped<IUsersService, UsersService>();

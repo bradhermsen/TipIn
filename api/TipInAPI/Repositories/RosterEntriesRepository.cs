@@ -247,7 +247,7 @@ namespace TipInAPI.Repositories
 
         // =========================================================
         // GET AVAILABLE PLAYERS FOR TEAM
-        // Returns: active players assigned to team but NOT on roster
+        // Returns: active organization players without an active roster entry for the team
         // =========================================================
         public async Task<IEnumerable<Player>> GetAvailablePlayersAsync(Guid teamId)
         {
@@ -268,11 +268,15 @@ namespace TipInAPI.Repositories
                     p.CreatedAt,
                     p.UpdatedAt
                 FROM Players p
-                INNER JOIN PlayerTeams pt ON pt.PlayerId = p.PlayerId
-                WHERE pt.TeamId = @TeamId
+                INNER JOIN Teams t ON t.Id = @TeamId
+                WHERE p.OrganizationId = t.OrganizationId
                   AND p.IsActive = 1
-                  AND p.PlayerId NOT IN (
-                      SELECT PlayerId FROM RosterEntries WHERE TeamId = @TeamId
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM RosterEntries r
+                      WHERE r.TeamId = @TeamId
+                        AND r.PlayerId = p.PlayerId
+                        AND r.RemovedAtUtc IS NULL
                   )
                 ORDER BY p.LastName ASC, p.FirstName ASC;
             ";
