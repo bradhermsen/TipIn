@@ -10,6 +10,7 @@ namespace TipInAPI.DTOs
         public string? Position { get; init; }
         public int? JerseyNumber { get; init; }
         public int? Grade { get; init; }
+        public List<Guid>? TeamIds { get; init; }
     }
 
     /// <summary>Payload for previewing or applying a player import to multiple teams.</summary>
@@ -25,6 +26,7 @@ namespace TipInAPI.DTOs
         string FullName,
         string Status,
         Guid? PlayerId,
+        IReadOnlyList<Guid> SelectedTeamIds,
         IReadOnlyList<Guid> ExistingTeamIds,
         IReadOnlyList<Guid> MissingTeamIds,
         string Message);

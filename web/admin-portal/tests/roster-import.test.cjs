@@ -82,6 +82,26 @@ test("CSV import rows are converted to typed API values", () => {
   ]);
 });
 
+test("CSV import rows default to every selected team", () => {
+  const context = rosterHarness();
+  vm.runInContext(`
+    result = buildRosterImportPlayers(
+      [{ fullname: "Alex Smith", position: "Forward", jerseynumber: "12", grade: "10" }],
+      ["jv", "varsity"]
+    );
+  `, context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.result)), [
+    {
+      fullName: "Alex Smith",
+      position: "F",
+      jerseyNumber: 12,
+      grade: 10,
+      teamIds: ["jv", "varsity"],
+    },
+  ]);
+});
+
 test("roster API sends the same additive payload for preview and import", async () => {
   const calls = [];
   const context = vm.createContext({

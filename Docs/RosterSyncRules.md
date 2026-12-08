@@ -105,6 +105,8 @@ season, and team type. It previews every row before writing data and:
 - blocks duplicate CSV rows, ambiguous identities, grade conflicts, and inactive
   identity collisions
 - creates each new player once
+- lets an administrator include or exclude each destination team per player;
+  a player with no selected teams is skipped
 - adds only missing `PlayerTeams` assignments
 - preserves existing assignments and active team-specific roster data
 - restores a soft-deleted roster entry when that player is assigned again

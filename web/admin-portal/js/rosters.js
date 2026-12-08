@@ -21,6 +21,7 @@ let rmSearch = "";
 let rmFilters = { position: "", shoots: "", status: "" };
 let rosterImportState = {
   rows: [],
+  players: [],
   preview: null,
   managerBackup: null,
 };
@@ -1205,7 +1206,7 @@ function getSelectedRosterImportTeamIds() {
     .filter(Boolean);
 }
 
-function buildRosterImportPlayers(rows) {
+function buildRosterImportPlayers(rows, teamIds) {
   return rows.map((row) => {
     const jerseyNumber = Number.parseInt(row.jerseynumber, 10);
     const grade = Number.parseInt(row.grade, 10);
@@ -1214,6 +1215,7 @@ function buildRosterImportPlayers(rows) {
       position: normalizeRosterPosition(row.position),
       jerseyNumber: Number.isFinite(jerseyNumber) ? jerseyNumber : null,
       grade: Number.isFinite(grade) ? grade : null,
+      ...(Array.isArray(teamIds) ? { teamIds: [...teamIds] } : {}),
     };
   });
 }
@@ -1240,10 +1242,15 @@ function renderRosterImportPreview(preview) {
   if (!summary || !rows || !action) return;
 
   summary.className = preview.canImport ? "nf-success-state" : "nf-empty-state";
-  summary.textContent = preview.canImport
-    ? `${preview.newPlayerCount} new player(s), ${preview.existingPlayerCount} existing player(s), ` +
-      `${preview.assignmentCount} assignment(s) to add, ${preview.alreadyAssignedCount} already assigned.`
-    : `${preview.blockingIssueCount} row(s) must be corrected before importing.`;
+  if (preview.canImport) {
+    summary.textContent =
+      `${preview.newPlayerCount} new player(s), ${preview.existingPlayerCount} existing player(s), ` +
+      `${preview.assignmentCount} assignment(s) to add, ${preview.alreadyAssignedCount} already assigned.`;
+  } else if (preview.blockingIssueCount > 0) {
+    summary.textContent = `${preview.blockingIssueCount} row(s) must be corrected before importing.`;
+  } else {
+    summary.textContent = "Select at least one team for at least one player.";
+  }
 
   const statusLabels = {
     new: "New player",
@@ -1254,7 +1261,16 @@ function renderRosterImportPreview(preview) {
     inactive: "Inactive player",
     duplicate: "Duplicate row",
     invalid: "Invalid",
+    excluded: "Excluded",
   };
+
+  const teamColumns = preview.teamIds.map((teamId) => {
+    const team = allTeams.find((candidate) => candidate.teamId === teamId);
+    const label = team
+      ? [team.name, team.levelName].filter(Boolean).join(" ")
+      : teamId;
+    return { teamId, label };
+  });
 
   rows.innerHTML = `
     <table class="data-table">
@@ -1262,6 +1278,8 @@ function renderRosterImportPreview(preview) {
         <tr>
           <th>Line</th>
           <th>Player</th>
+          ${teamColumns.map((team) =>
+            `<th>${escapeRosterImportHtml(team.label)}</th>`).join("")}
           <th>Status</th>
           <th>Result</th>
         </tr>
@@ -1271,6 +1289,18 @@ function renderRosterImportPreview(preview) {
           <tr>
             <td>${player.lineNumber}</td>
             <td>${escapeRosterImportHtml(player.fullName)}</td>
+            ${teamColumns.map((team) => `
+              <td>
+                <input
+                  type="checkbox"
+                  class="roster-import-player-team"
+                  data-player-index="${player.lineNumber - 2}"
+                  data-team-id="${team.teamId}"
+                  ${player.selectedTeamIds.includes(team.teamId) ? "checked" : ""}
+                  aria-label="${escapeRosterImportHtml(`${player.fullName}: ${team.label}`)}"
+                />
+              </td>
+            `).join("")}
             <td>${escapeRosterImportHtml(statusLabels[player.status] || player.status)}</td>
             <td>${escapeRosterImportHtml(player.message)}</td>
           </tr>
@@ -1278,6 +1308,23 @@ function renderRosterImportPreview(preview) {
       </tbody>
     </table>
   `;
+
+  document.querySelectorAll(".roster-import-player-team").forEach((checkbox) => {
+    checkbox.onchange = async () => {
+      const playerIndex = Number.parseInt(checkbox.dataset.playerIndex, 10);
+      const player = rosterImportState.players[playerIndex];
+      if (!player) return;
+
+      const selected = new Set(player.teamIds);
+      if (checkbox.checked) {
+        selected.add(checkbox.dataset.teamId);
+      } else {
+        selected.delete(checkbox.dataset.teamId);
+      }
+      player.teamIds = [...selected];
+      await previewRosterImport();
+    };
+  });
 
   action.textContent = preview.canImport ? "Import Players" : "Preview Import";
   action.disabled = !preview.canImport;
@@ -1290,6 +1337,7 @@ function closeRosterImportModal() {
   }
   rosterImportState = {
     rows: [],
+    players: [],
     preview: null,
     managerBackup: null,
   };
@@ -1309,9 +1357,16 @@ async function previewRosterImport() {
   }
 
   try {
+    if (rosterImportState.players.length === 0) {
+      rosterImportState.players = buildRosterImportPlayers(
+        rosterImportState.rows,
+        teamIds,
+      );
+    }
+
     const preview = await RosterApi.previewPlayerImport(
       teamIds,
-      buildRosterImportPlayers(rosterImportState.rows),
+      rosterImportState.players,
     );
     rosterImportState.preview = preview;
     renderRosterImportPreview(preview);
@@ -1345,7 +1400,7 @@ async function applyRosterImport() {
   try {
     const result = await RosterApi.importPlayers(
       teamIds,
-      buildRosterImportPlayers(rosterImportState.rows),
+      rosterImportState.players,
     );
 
     teamIds.forEach((teamId) => {
@@ -1390,6 +1445,7 @@ function openRosterImportModal(rows, selectedTeam) {
 
   rosterImportState = {
     rows,
+    players: [],
     preview: null,
     managerBackup: activeRosterModal,
   };
@@ -1413,7 +1469,13 @@ function openRosterImportModal(rows, selectedTeam) {
   }).join("");
 
   document.querySelectorAll(".roster-import-team").forEach((checkbox) => {
-    checkbox.onchange = resetRosterImportPreview;
+    checkbox.onchange = () => {
+      rosterImportState.players = buildRosterImportPlayers(
+        rosterImportState.rows,
+        getSelectedRosterImportTeamIds(),
+      );
+      resetRosterImportPreview();
+    };
   });
 
   action.onclick = () => {
