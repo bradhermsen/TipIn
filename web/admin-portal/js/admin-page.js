@@ -148,11 +148,15 @@ window.AdminPage = {
     try {
       this.allItems = await this.config.api.getAll();
 
-      if (this.searchInput) {
+      if (this.searchInput && !this.config.preserveSearchOnLoad) {
         this.searchInput.value = "";
       }
 
-      this.config.renderTable(this.allItems);
+      if (this.config.afterLoadData) {
+        this.config.afterLoadData(this.allItems);
+      } else {
+        this.config.renderTable(this.allItems);
+      }
     } catch (err) {
       console.error("❌ Failed loading page data:", err);
       this.allItems = [];
