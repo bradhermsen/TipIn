@@ -437,6 +437,7 @@ function initPlayersPage() {
   AdminPage.init({
     tableBodyId: "playersGroupedList",
     searchInputId: "players-search-bar",
+    preserveSearchOnLoad: true,
 
     modalId: "playerModalOverlay",
     modalTitleId: "playerModalTitle",
@@ -471,6 +472,10 @@ function initPlayersPage() {
     renderTable: (players) => {
       lastRenderedPlayers = Array.isArray(players) ? players : [];
       renderPlayersGrouped(lastRenderedPlayers);
+    },
+
+    afterLoadData: () => {
+      applyPlayerFilters();
     },
 
     // =========================================================
