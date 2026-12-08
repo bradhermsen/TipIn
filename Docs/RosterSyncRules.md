@@ -114,6 +114,12 @@ season, and team type. It previews every row before writing data and:
 The Manage Roster **Add Players** action uses the same additive assignment path.
 Repeating either operation is idempotent and does not create duplicate assignments.
 
+The Coach Site **Add player** and image-import workflows can also assign each
+player to multiple teams. Coaches only see compatible teams assigned to their
+account (same organization, season, and team type). The current team is selected
+by default, and the entered jersey number and position are applied to each newly
+selected team without changing an existing active roster entry.
+
 ---
 
 ## Summary

@@ -1,6 +1,6 @@
-import { api } from "./api.js";
+import { api, getSession } from "./api.js";
 import { $, esc, modal, toast, POSITIONS, positionLabel } from "./ui.js";
-import { teamHeader, wireTabs } from "./team.js";
+import { compatibleCoachTeams, teamHeader, wireTabs } from "./team.js";
 import { openRosterImage } from "./roster-image.js";
 import { sortRoster } from "./players.js";
 
@@ -12,9 +12,14 @@ const numOrNull = (v) => (String(v).trim() === "" ? null : Number(v));
 export async function renderRoster(app, teamId, navigate) {
   app.innerHTML = `<p class="muted">Loading roster…</p>`;
   const header = await teamHeader(teamId, "roster");
-  let roster;
+  let roster, eligibleTeams;
   try {
-    roster = await api(`/coach/teams/${teamId}/roster`);
+    const [rosterData, assignedTeams] = await Promise.all([
+      api(`/coach/teams/${teamId}/roster`),
+      api(`/coachteams/coach/${getSession().userId}`),
+    ]);
+    roster = rosterData;
+    eligibleTeams = compatibleCoachTeams(assignedTeams, teamId);
   } catch (err) {
     app.innerHTML = header + `<div class="msg error">${esc(err.message)}</div>`;
     wireTabs(app, navigate);
@@ -43,8 +48,8 @@ export async function renderRoster(app, teamId, navigate) {
     </div>`;
   wireTabs(app, navigate);
 
-  $("#add").addEventListener("click", () => openAdd(teamId, reload));
-  $("#import-image").onclick = () => openRosterImage(teamId, reload);
+  $("#add").addEventListener("click", () => openAdd(teamId, reload, eligibleTeams));
+  $("#import-image").onclick = () => openRosterImage(teamId, reload, eligibleTeams);
   app.querySelectorAll("[data-edit]").forEach((b) =>
     b.addEventListener("click", () => openEdit(teamId, roster.find((p) => p.rosterEntryId === b.dataset.edit), reload))
   );
@@ -82,7 +87,7 @@ async function submitWithConfirm({ box, run, button, onDone }) {
   go(false);
 }
 
-function openAdd(teamId, reload) {
+function openAdd(teamId, reload, eligibleTeams) {
   const m = modal(`<h2>Add player</h2>
     <label for="q">Search existing players by name</label>
     <div class="row"><input id="q" type="search" placeholder="Last or first name" /><button type="button" id="go">Search</button></div>
@@ -92,7 +97,10 @@ function openAdd(teamId, reload) {
     <button type="button" class="link-btn" id="cancel">Cancel</button>`);
   const box = m.el;
   $("#cancel", box).onclick = m.close;
-  $("#new", box).onclick = () => { m.close(); openPlayerForm({ teamId, reload }); };
+  $("#new", box).onclick = () => {
+    m.close();
+    openPlayerForm({ teamId, reload, eligibleTeams });
+  };
 
   const search = async () => {
     const q = $("#q", box).value.trim();
@@ -105,13 +113,15 @@ function openAdd(teamId, reload) {
       out.innerHTML = list.length
         ? list.map((p) => `<div class="player"><div class="jersey">${p.jerseyNumber ?? "–"}</div>
             <div class="name">${esc(p.firstName)} ${esc(p.lastName)}<small>${p.grade ? "Grade " + p.grade : ""}</small></div>
-            ${p.onThisTeam ? `<span class="pill">On roster</span>` : `<button type="button" data-pick="${esc(p.playerId)}">Add</button>`}</div>`).join("")
+            ${p.onThisTeam && eligibleTeams.length === 1
+              ? `<span class="pill">On roster</span>`
+              : `<button type="button" data-pick="${esc(p.playerId)}">${p.onThisTeam ? "Manage teams" : "Add"}</button>`}</div>`).join("")
         : `<p class="muted">No matches.</p>`;
       out.querySelectorAll("[data-pick]").forEach((b) =>
         b.addEventListener("click", () => {
           const p = list.find((x) => x.playerId === b.dataset.pick);
           m.close();
-          openPlayerForm({ teamId, reload, existing: p });
+          openPlayerForm({ teamId, reload, eligibleTeams, existing: p });
         })
       );
     } catch (err) {
@@ -123,7 +133,7 @@ function openAdd(teamId, reload) {
 }
 
 // Add (new or existing player) form: names only for brand-new players
-function openPlayerForm({ teamId, reload, existing }) {
+function openPlayerForm({ teamId, reload, eligibleTeams, existing }) {
   const m = modal(`<h2>${existing ? `Add ${esc(existing.firstName)} ${esc(existing.lastName)}` : "New player"}</h2>
     <div id="err"></div>
     <form id="f" novalidate>
@@ -133,6 +143,13 @@ function openPlayerForm({ teamId, reload, existing }) {
         ${existing ? "" : `<div><label for="gr">Grade</label><input id="gr" type="number" min="1" max="12" inputmode="numeric" /></div>`}
         <div><label for="jn">Jersey #</label><input id="jn" type="number" min="0" max="99" inputmode="numeric" value="${existing?.jerseyNumber ?? ""}" /></div>
         <div><label for="pos">Position</label><select id="pos">${positionOptions("")}</select></div></div>
+      <fieldset class="team-picker"><legend>Add to teams</legend>
+        ${eligibleTeams.map((team) => `<label class="check">
+          <input type="checkbox" data-team-select value="${esc(team.teamId)}" ${team.teamId === teamId ? "checked" : ""} />
+          ${esc(team.teamDisplayName || "Team")}
+        </label>`).join("")}
+      </fieldset>
+      <p class="muted small">Jersey and position will be used for every selected team.</p>
       <button type="submit" class="block">Add to roster</button>
       <button type="button" class="link-btn" id="cancel">Cancel</button>
     </form>`);
@@ -140,6 +157,12 @@ function openPlayerForm({ teamId, reload, existing }) {
   $("#cancel", box).onclick = m.close;
   $("#f", box).addEventListener("submit", (e) => {
     e.preventDefault();
+    const teamIds = [...box.querySelectorAll("[data-team-select]:checked")]
+      .map((input) => input.value);
+    if (!teamIds.length) {
+      $("#err", box).innerHTML = `<div class="msg error">Select at least one team.</div>`;
+      return;
+    }
     const body = {
       existingPlayerId: existing ? existing.playerId : null,
       firstName: existing ? null : $("#fn", box).value.trim(),
@@ -147,6 +170,7 @@ function openPlayerForm({ teamId, reload, existing }) {
       grade: existing ? null : numOrNull($("#gr", box).value),
       jerseyNumber: numOrNull($("#jn", box).value),
       position: $("#pos", box).value || null,
+      teamIds,
     };
     submitWithConfirm({
       box,
