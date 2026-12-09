@@ -8,7 +8,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const output = path.join(root, "dist");
 
 await mkdir(output, { recursive: true });
-for (const name of ["index.html", "config.json", "api", "assets", "components", "css", "js", "screens", "state", "styles", "templates", "types"]) {
+for (const name of ["index.html", "config.json", "api", "assets", "components", "css", "js", "screens", "templates", "types"]) {
   await cp(path.join(root, name), path.join(output, name), { recursive: true });
 }
 
