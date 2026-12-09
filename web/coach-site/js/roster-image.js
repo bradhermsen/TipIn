@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { $, esc, modal, POSITIONS, toast } from "./ui.js";
 import { parseRosterText, validateImportRow, ROSTER_COLUMNS, setRosterColumn } from "./roster-image-parser.js";
+import { readMshslRosterPdf } from "./pdf-roster.js";
 
 let engine;
 function loadEngine() {
@@ -17,12 +18,12 @@ function loadEngine() {
 export function openRosterImage(teamId, reload, eligibleTeams) {
   let worker, imageUrl, closed = false, importing = false, rows = [], changed = false;
   let columns = ROSTER_COLUMNS.map(([field]) => field);
-  const m = modal(`<h2>Import roster from image</h2>
+  const m = modal(`<h2>Import roster from image or PDF</h2>
     <p class="msg warn"><strong>Beta:</strong> This feature is intended to make importing rosters quicker.
       Corrections will be needed. Review and verify every player's information against the original roster before adding players.</p>
-    <p class="muted small">Choose a clear printed roster photo or screenshot (JPEG, PNG, or WebP, up to 10 MB).
-      Image recognition runs on this device. The image is not uploaded. Only reviewed player fields are sent when you confirm.</p>
-    <label for="roster-image">Roster photo or screenshot</label><input id="roster-image" type="file" accept="image/jpeg,image/png,image/webp" />
+    <p class="muted small">Choose a clear roster image or a text-based MSHSL PDF (up to 10 MB).
+      Recognition and PDF extraction run on this device. The file is not uploaded. Only reviewed player fields are sent when you confirm.</p>
+    <label for="roster-image">Roster image or MSHSL PDF</label><input id="roster-image" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" />
     <img id="roster-preview" alt="Selected roster" class="roster-preview" hidden />
     <div id="ocr-status" role="status"></div><div id="import-error" role="alert"></div>
     <label for="ocr-text">Recognized text (correct it before building the preview)</label>
@@ -77,8 +78,24 @@ export function openRosterImage(teamId, reload, eligibleTeams) {
     $("#import-players", m.el).disabled = true;
     let bitmap;
     try {
+      const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+      if (isPdf) {
+        $("#roster-image", m.el).disabled = true;
+        $("#build-preview", m.el).disabled = true;
+        $("#ocr-status", m.el).textContent = "Reading roster text from PDF...";
+        const result = await readMshslRosterPdf(file);
+        if (closed) return;
+        columns = ROSTER_COLUMNS.map(([field]) => field);
+        drawColumns();
+        $("#ocr-text", m.el).value = result.players
+          .map((player) => `${player.jerseyNumber} | ${player.fullName} | ${player.position} | ${player.grade}`)
+          .join("\n");
+        $("#ocr-status", m.el).textContent =
+          `Found ${result.players.length} player row(s). Review every field against the PDF before importing.`;
+        return;
+      }
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
-        throw new Error("Choose a JPEG, PNG, or WebP image no larger than 10 MB.");
+        throw new Error("Choose a JPEG, PNG, WebP, or text-based MSHSL PDF no larger than 10 MB.");
       }
       bitmap = await createImageBitmap(file);
       if (bitmap.width * bitmap.height > 25000000) throw new Error("Image is too large to read safely. Crop or resize it below 25 megapixels.");
@@ -107,7 +124,7 @@ export function openRosterImage(teamId, reload, eligibleTeams) {
           : "No text found. Try a clearer crop or enter roster text manually.";
       }
     } catch (err) {
-      if (!closed) error(`Could not read the image: ${err.message}`);
+      if (!closed) error(`Could not read the roster file: ${err.message}`);
     } finally {
       if (bitmap) bitmap.close();
       if (worker) { await worker.terminate(); worker = null; }

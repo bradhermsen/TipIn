@@ -97,12 +97,14 @@ These fields are team-specific and never sync to Players:
 
 ## Admin Multi-Team Assignment
 
-The Admin roster CSV import can target multiple teams in the same organization,
-season, and team type. It previews every row before writing data and:
+The Admin roster import accepts CSV files and text-based MSHSL roster PDFs. PDF
+text extraction runs in the browser, and scanned image-only PDFs are rejected.
+Both formats can target multiple teams in the same organization, season, and team
+type. Every row is previewed before writing data. The import:
 
 - matches existing players within the organization by normalized name, using grade
   to disambiguate when possible
-- blocks duplicate CSV rows, ambiguous identities, grade conflicts, and inactive
+- blocks duplicate import rows, ambiguous identities, grade conflicts, and inactive
   identity collisions
 - creates each new player once
 - lets an administrator include or exclude each destination team per player;
@@ -114,11 +116,13 @@ season, and team type. It previews every row before writing data and:
 The Manage Roster **Add Players** action uses the same additive assignment path.
 Repeating either operation is idempotent and does not create duplicate assignments.
 
-The Coach Site **Add player** and image-import workflows can also assign each
-player to multiple teams. Coaches only see compatible teams assigned to their
-account (same organization, season, and team type). The current team is selected
-by default, and the entered jersey number and position are applied to each newly
-selected team without changing an existing active roster entry.
+The Coach Site **Add player** and image/PDF-import workflows can also assign each
+player to multiple teams. Text-based MSHSL PDFs are extracted locally in the
+browser and enter the same required review flow as image OCR. Coaches only see
+compatible teams assigned to their account (same organization, season, and team
+type). The current team is selected by default, and the entered jersey number and
+position are applied to each newly selected team without changing an existing
+active roster entry.
 
 ---
 

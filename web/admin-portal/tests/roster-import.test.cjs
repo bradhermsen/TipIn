@@ -82,6 +82,20 @@ test("CSV import rows are converted to typed API values", () => {
   ]);
 });
 
+test("CSV import converts school-year grade names and abbreviations", () => {
+  const context = rosterHarness();
+  vm.runInContext(`
+    result = buildRosterImportPlayers([
+      { fullname: "Fresh Player", position: "F", jerseynumber: "1", grade: "FR" },
+      { fullname: "Soph Player", position: "F", jerseynumber: "2", grade: "sophomore" },
+      { fullname: "Junior Player", position: "D", jerseynumber: "3", grade: "jr." },
+      { fullname: "Senior Player", position: "G", jerseynumber: "4", grade: "Senior" }
+    ]);
+  `, context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.result.map(player => player.grade))), [9, 10, 11, 12]);
+});
+
 test("CSV import rows default to every selected team", () => {
   const context = rosterHarness();
   vm.runInContext(`

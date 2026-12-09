@@ -21,3 +21,10 @@ for (const name of await readdir(core)) {
 const eng = path.dirname(require.resolve("@tesseract.js-data/eng/package.json"));
 await cp(path.join(eng, "4.0.0"), path.join(target, "eng"), { recursive: true });
 await cp(path.join(eng, "README.md"), path.join(target, "eng", "README.md"));
+const pdfjs = path.dirname(require.resolve("pdfjs-dist/package.json"));
+const pdfTarget = path.join(target, "pdfjs");
+await mkdir(pdfTarget, { recursive: true });
+for (const name of ["pdf.mjs", "pdf.worker.mjs"]) {
+  await cp(path.join(pdfjs, "build", name), path.join(pdfTarget, name));
+}
+await cp(path.join(pdfjs, "LICENSE"), path.join(pdfTarget, "LICENSE"));

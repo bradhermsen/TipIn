@@ -14,6 +14,24 @@ export function setRosterColumn(columns, index, value) {
   return next;
 }
 
+export function normalizeRosterGrade(value) {
+  const normalized = String(value ?? "").trim().replace(/\.$/, "").toUpperCase();
+  const gradeNames = {
+    FR: 9,
+    FRESHMAN: 9,
+    SO: 10,
+    SOPHOMORE: 10,
+    JR: 11,
+    JUNIOR: 11,
+    SR: 12,
+    SENIOR: 12,
+  };
+  if (Object.hasOwn(gradeNames, normalized)) return gradeNames[normalized];
+  return /^\d{1,2}$/.test(normalized) && Number(normalized) <= 12
+    ? Number(normalized)
+    : null;
+}
+
 export function parseRosterText(text, columns = ROSTER_COLUMNS.map(([field]) => field)) {
   if (columns.length !== 4 || new Set(columns).size !== 4 || columns.some((c) => !ROSTER_COLUMNS.some(([field]) => field === c))) {
     throw new Error("Select Name, Jersey #, Position, and Grade exactly once.");
@@ -34,6 +52,7 @@ export function parseRosterText(text, columns = ROSTER_COLUMNS.map(([field]) => 
         const take = (field, fromEnd) => {
           const value = (fromEnd ? tokens.at(-1) : tokens[0]) || "";
           const valid = field === "position" ? positions[value.toUpperCase()]
+            : field === "grade" ? normalizeRosterGrade(value) !== null
             : number(field === "jerseyNumber" ? value.replace(/^#/, "") : value, field === "grade" ? 12 : 99);
           if (valid) fields[field] = fromEnd ? tokens.pop() : tokens.shift();
         };
@@ -53,6 +72,8 @@ export function parseRosterText(text, columns = ROSTER_COLUMNS.map(([field]) => 
         firstName = names.shift() || "";
         lastName = names.join(" ");
       }
+      const normalizedGrade = normalizeRosterGrade(fields.grade);
+      if (normalizedGrade !== null) fields.grade = String(normalizedGrade);
       return { source, firstName, lastName, grade: fields.grade, jerseyNumber: fields.jerseyNumber.replace(/^#/, ""),
         position: positions[fields.position.toUpperCase()] || fields.position };
     });
@@ -64,7 +85,8 @@ export function validateImportRow(row) {
   if (row.position && !["F", "D", "G"].includes(row.position)) return "Choose Forward, Defense, Goalie, or leave position blank.";
   for (const [field, min, max] of [["grade", 1, 12], ["jerseyNumber", 0, 99]]) {
     const value = String(row[field]).trim();
-    if (value && (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max)) {
+    const number = field === "grade" ? normalizeRosterGrade(value) : (/^\d+$/.test(value) ? Number(value) : null);
+    if (value && (number === null || number < min || number > max)) {
       return `${field === "grade" ? "Grade" : "Jersey"} must be ${min}-${max}, or blank.`;
     }
   }

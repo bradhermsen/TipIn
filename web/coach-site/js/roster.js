@@ -36,7 +36,7 @@ export async function renderRoster(app, teamId, navigate) {
     </div>
     <div class="row spread"><span class="muted">${roster.length} player${roster.length === 1 ? "" : "s"}</span>
       <button type="button" id="add">+ Add player</button></div>
-    <button type="button" class="secondary block" id="import-image">Import roster from image</button>
+    <button type="button" class="secondary block" id="import-image">Import roster from image or PDF</button>
     <div class="card" style="margin-top:12px">
       ${roster.length ? roster.map((p) => `
         <div class="player">

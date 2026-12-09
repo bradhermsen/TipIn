@@ -1155,6 +1155,23 @@ function normalizeRosterPosition(value) {
   return null;
 }
 
+function normalizeRosterGrade(value) {
+  const normalized = (value ?? "").toString().trim().replace(/\.$/, "").toUpperCase();
+  const gradeNames = {
+    FR: 9,
+    FRESHMAN: 9,
+    SO: 10,
+    SOPHOMORE: 10,
+    JR: 11,
+    JUNIOR: 11,
+    SR: 12,
+    SENIOR: 12,
+  };
+  if (Object.hasOwn(gradeNames, normalized)) return gradeNames[normalized];
+  const grade = Number.parseInt(normalized, 10);
+  return Number.isFinite(grade) ? grade : null;
+}
+
 function downloadRosterSampleCsv() {
   const sample = [
     "fullName,position,jerseyNumber,grade",
@@ -1209,12 +1226,11 @@ function getSelectedRosterImportTeamIds() {
 function buildRosterImportPlayers(rows, teamIds) {
   return rows.map((row) => {
     const jerseyNumber = Number.parseInt(row.jerseynumber, 10);
-    const grade = Number.parseInt(row.grade, 10);
     return {
       fullName: (row.fullname || "").toString().trim(),
       position: normalizeRosterPosition(row.position),
       jerseyNumber: Number.isFinite(jerseyNumber) ? jerseyNumber : null,
-      grade: Number.isFinite(grade) ? grade : null,
+      grade: normalizeRosterGrade(row.grade),
       ...(Array.isArray(teamIds) ? { teamIds: [...teamIds] } : {}),
     };
   });
@@ -1492,10 +1508,10 @@ function openRosterImportModal(rows, selectedTeam) {
   openModal("rosterImportModalOverlay", "rosterImportModal");
 }
 
-async function importRosterFromCsvFile(file) {
+async function importRosterFromFile(file) {
   const uploadBtn = document.getElementById("rm-upload-roster");
   const inputEl = document.getElementById("rm-upload-input");
-  const originalBtnText = uploadBtn?.textContent || "Upload Roster CSV";
+  const originalBtnText = uploadBtn?.textContent || "Upload Roster CSV or PDF";
 
   try {
     const teamId = window.currentRosterTeamId;
@@ -1505,33 +1521,48 @@ async function importRosterFromCsvFile(file) {
     }
 
     if (!file) {
-      showMessage("Please select a CSV file.", "warning", 2500);
+      showMessage("Please select a CSV or PDF file.", "warning", 2500);
       return;
     }
 
     if (uploadBtn) {
       uploadBtn.disabled = true;
-      uploadBtn.textContent = "Uploading...";
+      uploadBtn.textContent = "Reading...";
     }
 
-    const csvText = await file.text();
-    const rows = parseCsvText(csvText);
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+    let rows;
+    if (isPdf) {
+      const { readMshslRosterPdf } = await import("/js/pdf-roster.js");
+      const result = await readMshslRosterPdf(file);
+      rows = result.players.map((player) => ({
+        fullname: player.fullName,
+        position: player.position,
+        jerseynumber: player.jerseyNumber,
+        grade: player.grade,
+      }));
+    } else {
+      if (file.type && file.type !== "text/csv" && !/\.csv$/i.test(file.name || "")) {
+        throw new Error("Choose a CSV or text-based MSHSL PDF file.");
+      }
+      const csvText = await file.text();
+      rows = parseCsvText(csvText);
+      if (!rows.length) {
+        showMessage("CSV file is empty.", "warning", 3000);
+        return;
+      }
 
-    if (!rows.length) {
-      showMessage("CSV file is empty.", "warning", 3000);
-      return;
-    }
-
-    const requiredHeaders = ["fullname", "position", "jerseynumber", "grade"];
-    const providedHeaders = Object.keys(rows[0] || {});
-    const missingHeaders = requiredHeaders.filter((h) => !providedHeaders.includes(h));
-    if (missingHeaders.length) {
-      showMessage(
-        `Missing required CSV columns: ${missingHeaders.join(", ")}. Expected: fullName, position, jerseyNumber, grade.`,
-        "warning",
-        5000,
-      );
-      return;
+      const requiredHeaders = ["fullname", "position", "jerseynumber", "grade"];
+      const providedHeaders = Object.keys(rows[0] || {});
+      const missingHeaders = requiredHeaders.filter((h) => !providedHeaders.includes(h));
+      if (missingHeaders.length) {
+        showMessage(
+          `Missing required CSV columns: ${missingHeaders.join(", ")}. Expected: fullName, position, jerseyNumber, grade.`,
+          "warning",
+          5000,
+        );
+        return;
+      }
     }
 
     const selectedTeam = allTeams.find((team) => team.teamId === teamId) || null;
@@ -1541,8 +1572,8 @@ async function importRosterFromCsvFile(file) {
 
     openRosterImportModal(rows, selectedTeam);
   } catch (error) {
-    console.error("Roster CSV upload failed:", error);
-    showMessage("Roster CSV upload failed. Please verify the file format.", "error", 4500);
+    console.error("Roster file upload failed:", error);
+    showMessage(error.message || "Roster upload failed. Please verify the file format.", "error", 5000);
   } finally {
     if (uploadBtn) {
       uploadBtn.disabled = false;
@@ -1554,7 +1585,7 @@ async function importRosterFromCsvFile(file) {
   }
 }
 
-function openRosterCsvPicker() {
+function openRosterFilePicker() {
   const inputEl = document.getElementById("rm-upload-input");
   if (!inputEl) {
     showMessage("Upload input is not available.", "error", 3000);
@@ -1737,7 +1768,7 @@ function initRosterModalButtons() {
 
   const uploadBtn = document.getElementById("rm-upload-roster");
   if (uploadBtn) {
-    uploadBtn.onclick = () => openRosterCsvPicker();
+    uploadBtn.onclick = () => openRosterFilePicker();
   }
 
   const downloadSampleBtn = document.getElementById("rm-download-sample");
@@ -1749,7 +1780,7 @@ function initRosterModalButtons() {
   if (uploadInput) {
     uploadInput.onchange = async (e) => {
       const file = e.target?.files?.[0] || null;
-      await importRosterFromCsvFile(file);
+      await importRosterFromFile(file);
     };
   }
 
