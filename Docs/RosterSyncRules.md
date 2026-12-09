@@ -95,6 +95,33 @@ These fields are team-specific and never sync to Players:
 
 ---
 
+## Admin Multi-Team Assignment
+
+The Admin roster CSV import can target multiple teams in the same organization,
+season, and team type. It previews every row before writing data and:
+
+- matches existing players within the organization by normalized name, using grade
+  to disambiguate when possible
+- blocks duplicate CSV rows, ambiguous identities, grade conflicts, and inactive
+  identity collisions
+- creates each new player once
+- lets an administrator include or exclude each destination team per player;
+  a player with no selected teams is skipped
+- adds only missing `PlayerTeams` assignments
+- preserves existing assignments and active team-specific roster data
+- restores a soft-deleted roster entry when that player is assigned again
+
+The Manage Roster **Add Players** action uses the same additive assignment path.
+Repeating either operation is idempotent and does not create duplicate assignments.
+
+The Coach Site **Add player** and image-import workflows can also assign each
+player to multiple teams. Coaches only see compatible teams assigned to their
+account (same organization, season, and team type). The current team is selected
+by default, and the entered jersey number and position are applied to each newly
+selected team without changing an existing active roster entry.
+
+---
+
 ## Summary
 
 Players controls global identity.  

@@ -2,6 +2,23 @@ import { api, ApiError, getSession } from "./api.js";
 import { $, esc, modal, toast, formatGameTime, positionLabel, needsLineup } from "./ui.js";
 import { teamHeader, wireTabs } from "./team.js";
 
+export function starterRequirement(isVarsity) {
+  return isVarsity
+    ? "Select exactly 5 skaters and 1 goalie."
+    : "Select at least one goalie. Skater starters are optional.";
+}
+
+export function starterProgress(isVarsity, roster, starterIds) {
+  const selected = new Set(starterIds);
+  const starters = roster.filter((player) => selected.has(player.playerId));
+  const goalies = starters.filter((player) =>
+    (player.position || "").toUpperCase() === "G" || player.isGoalie).length;
+  const skaters = starters.length - goalies;
+  return isVarsity
+    ? `${skaters} of 5 skaters selected · ${goalies} of 1 goalie selected`
+    : `${goalies ? "Goalie selected" : "Goalie not selected"} · ${skaters} optional skater${skaters === 1 ? "" : "s"} selected`;
+}
+
 export async function renderGames(app, teamId, navigate) {
   app.innerHTML = `<p class="muted">Loading games…</p>`;
   const header = await teamHeader(teamId, "games");
@@ -50,12 +67,11 @@ export async function renderLineup(app, teamId, gameId, navigate) {
   let dirty = false;
 
   const isGoalie = (p) => (p.position || "").toUpperCase() === "G" || p.isGoalie;
-  const need = state.isVarsity ? "Varsity: pick exactly 6 starters, including a goalie." : "Pick your starters, including a goalie.";
-
   function draw(banner = "") {
     const locked = state.locked;
     app.innerHTML = `<a class="small" href="/teams/${esc(teamId)}/games" data-link>‹ Games</a>
       <h1>Game lineup</h1>
+      <h2 class="lineup-team-name">${esc(state.teamDisplayName)}</h2>
       ${managerAccess.code ? `<button type="button" class="link-btn gm-access-link" id="view-gm-code" aria-haspopup="dialog">View Game Manager Access Code</button>
         <dialog class="gm-access-dialog" id="gm-access-dialog" aria-labelledby="gm-access-title" aria-describedby="gm-access-description">
           <h2 id="gm-access-title">Game Manager Access</h2>
@@ -66,7 +82,11 @@ export async function renderLineup(app, teamId, gameId, navigate) {
           <button type="button" class="secondary" id="close-gm-code">Close</button>
         </dialog>` : ""}
       ${locked ? `<div class="msg ok"><b>Signed and locked</b> by ${esc(state.signedBy || "coach")}${state.signedAtUtc ? " on " + esc(new Date(/Z$/i.test(state.signedAtUtc) ? state.signedAtUtc : state.signedAtUtc + "Z").toLocaleString()) : ""}.
-        To change it, email <a href="mailto:info@tipinscoring.com">info@tipinscoring.com</a> to unlock it.</div>` : `<p class="muted small">${esc(need)}</p>`}
+        To change it, email <a href="mailto:info@tipinscoring.com">info@tipinscoring.com</a> to unlock it.</div>` : ""}
+      <div class="msg lineup-requirement">
+        <b>Starter requirements</b><br>${esc(starterRequirement(state.isVarsity))}
+        <div class="small">${esc(starterProgress(state.isVarsity, roster, starters))}</div>
+      </div>
       <div id="banner">${banner}</div>
       <div class="card">
         <div class="lineup-head small muted"><span>Player</span><span>Active</span><span>Starting</span></div>
@@ -124,7 +144,8 @@ export async function renderLineup(app, teamId, gameId, navigate) {
   }
 
   function validateState(s) {
-    if (!s || !Array.isArray(s.participantIds) || !Array.isArray(s.starterIds) || !Number.isInteger(s.version)) {
+    if (!s || typeof s.teamDisplayName !== "string" || !s.teamDisplayName.trim()
+      || !Array.isArray(s.participantIds) || !Array.isArray(s.starterIds) || !Number.isInteger(s.version)) {
       throw new Error("The server returned an invalid lineup. Your changes have not been cleared. Try again.");
     }
   }

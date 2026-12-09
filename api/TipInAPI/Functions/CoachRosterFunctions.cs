@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using System.Threading;
@@ -178,6 +179,23 @@ namespace TipInAPI.Functions
             try { body = await req.ReadFromJsonAsync<AddRosterPlayerRequest>(); }
             catch { return await AuthorizationHelper.BadRequestResponse(req, "Invalid JSON payload"); }
             if (body == null) return await AuthorizationHelper.BadRequestResponse(req, "Request body is required");
+
+            var destinationTeamIds = (body.TeamIds ?? new System.Collections.Generic.List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+            if (destinationTeamIds.Length == 0)
+                destinationTeamIds = new[] { teamId };
+
+            foreach (var destinationTeamId in destinationTeamIds)
+            {
+                if (destinationTeamId == teamId)
+                    continue;
+
+                var (_, destinationError) = await AuthorizeAsync(req, destinationTeamId);
+                if (destinationError != null)
+                    return destinationError;
+            }
 
             return await ToResponseAsync(req, await _service.AddPlayerAsync(actorId!.Value, teamId, body));
         }

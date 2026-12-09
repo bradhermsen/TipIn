@@ -12,6 +12,8 @@ namespace TipInAPI.DTOs
 
         // Returned when querying teams for a coach
         public Guid TeamId { get; set; }
+        public Guid? OrganizationId { get; set; }
+        public Guid SeasonId { get; set; }
         public string? TeamName { get; set; }
         public string? LevelName { get; set; }
         public string? TeamType { get; set; }

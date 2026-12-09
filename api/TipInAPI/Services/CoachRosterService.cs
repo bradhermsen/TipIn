@@ -41,6 +41,7 @@ namespace TipInAPI.Services
         public int? Grade { get; set; }
         public int? JerseyNumber { get; set; }
         public string? Position { get; set; }
+        public List<Guid>? TeamIds { get; set; }
         // Coach confirmed the warnings (possible duplicate player, jersey already used) and wants to proceed
         public bool Confirm { get; set; }
     }
@@ -144,7 +145,16 @@ namespace TipInAPI.Services
         private sealed class ExistingEntryRow
         {
             public Guid Id { get; set; }
+            public Guid TeamId { get; set; }
             public DateTime? RemovedAtUtc { get; set; }
+        }
+
+        private sealed class RosterTeamRow
+        {
+            public Guid TeamId { get; set; }
+            public Guid? OrganizationId { get; set; }
+            public Guid SeasonId { get; set; }
+            public string? TeamType { get; set; }
         }
 
         private static string? Validate(string first, string last, int? grade, int? jersey, string? position)
@@ -199,12 +209,42 @@ namespace TipInAPI.Services
         {
             using var conn = _db.CreateConnection();
 
-            var orgId = await conn.ExecuteScalarAsync<Guid?>("SELECT OrganizationId FROM Teams WHERE Id = @TeamId", new { TeamId = teamId });
-            if (orgId == null) return CoachRosterResult.NotFound("Team not found");
+            var selectedTeamIds = (request.TeamIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+            if (selectedTeamIds.Length == 0)
+                selectedTeamIds = new[] { teamId };
+
+            var validationTeamIds = selectedTeamIds.Append(teamId).Distinct().ToArray();
+            var teams = (await conn.QueryAsync<RosterTeamRow>(@"
+                SELECT Id AS TeamId, OrganizationId, SeasonId, TeamType
+                FROM Teams
+                WHERE Id IN @TeamIds",
+                new { TeamIds = validationTeamIds })).ToArray();
+            if (teams.Length != validationTeamIds.Length)
+                return CoachRosterResult.NotFound("One or more teams were not found");
+
+            var primaryTeam = teams.Single(team => team.TeamId == teamId);
+            if (primaryTeam.OrganizationId == null)
+                return CoachRosterResult.Invalid("The current team must belong to an organization");
+            if (teams.Any(team =>
+                    team.OrganizationId != primaryTeam.OrganizationId ||
+                    team.SeasonId != primaryTeam.SeasonId ||
+                    !string.Equals(
+                        Clean(team.TeamType),
+                        Clean(primaryTeam.TeamType),
+                        StringComparison.OrdinalIgnoreCase)))
+            {
+                return CoachRosterResult.Invalid(
+                    "Selected teams must share the current team's organization, season, and team type");
+            }
+
+            var orgId = primaryTeam.OrganizationId.Value;
 
             using var tx = conn.BeginTransaction();
             Guid playerId;
-            var action = "AddExistingPlayer";
+            var changedEntries = new List<(Guid TeamId, Guid EntryId, string Action)>();
 
             if (request.ExistingPlayerId.HasValue)
             {
@@ -220,34 +260,66 @@ namespace TipInAPI.Services
                 var invalid = Validate(existing.FirstName, existing.LastName, null, jersey, position);
                 if (invalid != null) return CoachRosterResult.Invalid(invalid);
 
-                var entry = await conn.QuerySingleOrDefaultAsync<ExistingEntryRow>(
-                    "SELECT Id, RemovedAtUtc FROM RosterEntries WHERE TeamId = @TeamId AND PlayerId = @PlayerId",
-                    new { TeamId = teamId, PlayerId = playerId }, tx);
+                var entries = (await conn.QueryAsync<ExistingEntryRow>(
+                    @"SELECT Id, TeamId, RemovedAtUtc
+                      FROM RosterEntries
+                      WHERE TeamId IN @TeamIds AND PlayerId = @PlayerId",
+                    new { TeamIds = selectedTeamIds, PlayerId = playerId }, tx))
+                    .ToDictionary(entry => entry.TeamId);
+                var teamsToChange = selectedTeamIds
+                    .Where(selectedTeamId =>
+                        !entries.TryGetValue(selectedTeamId, out var entry) ||
+                        entry.RemovedAtUtc != null)
+                    .ToArray();
 
-                if (entry != null && entry.RemovedAtUtc == null)
-                    return CoachRosterResult.Invalid("That player is already on this roster");
+                if (teamsToChange.Length == 0)
+                    return CoachRosterResult.Invalid("That player is already on every selected roster");
 
-                if (!request.Confirm && await JerseyInUseAsync(conn, tx, teamId, jersey, null))
-                    return CoachRosterResult.Warning("That jersey number is already used on this team", new { code = "JERSEY_IN_USE" });
-
-                if (entry != null)
+                if (!request.Confirm)
                 {
-                    action = "RestorePlayer";
-                    await conn.ExecuteAsync(@"
-                        UPDATE RosterEntries
-                        SET RemovedAtUtc = NULL, RemovedByUserId = NULL, JerseyNumber = @Jersey,
-                            Position = @Position, UpdatedAt = SYSUTCDATETIME()
-                        WHERE Id = @Id",
-                        new { Id = entry.Id, Jersey = jersey, Position = position }, tx);
+                    foreach (var destinationTeamId in teamsToChange)
+                    {
+                        if (await JerseyInUseAsync(conn, tx, destinationTeamId, jersey, null))
+                        {
+                            return CoachRosterResult.Warning(
+                                "That jersey number is already used on one or more selected teams",
+                                new { code = "JERSEY_IN_USE" });
+                        }
+                    }
                 }
-                else
+
+                foreach (var destinationTeamId in teamsToChange)
                 {
-                    await AddToTeamAsync(conn, tx, teamId, playerId, jersey, position);
+                    if (entries.TryGetValue(destinationTeamId, out var entry))
+                    {
+                        await conn.ExecuteAsync(@"
+                            UPDATE RosterEntries
+                            SET RemovedAtUtc = NULL, RemovedByUserId = NULL, JerseyNumber = @Jersey,
+                                Position = @Position, UpdatedAt = SYSUTCDATETIME()
+                            WHERE Id = @Id",
+                            new { Id = entry.Id, Jersey = jersey, Position = position }, tx);
+                        changedEntries.Add((destinationTeamId, entry.Id, "RestorePlayer"));
+                    }
+                    else
+                    {
+                        await AddToTeamAsync(
+                            conn,
+                            tx,
+                            destinationTeamId,
+                            playerId,
+                            jersey,
+                            position);
+                        var entryId = await GetRosterEntryIdAsync(
+                            conn,
+                            tx,
+                            destinationTeamId,
+                            playerId);
+                        changedEntries.Add((destinationTeamId, entryId, "AddExistingPlayer"));
+                    }
                 }
             }
             else
             {
-                action = "AddPlayer";
                 var first = Clean(request.FirstName);
                 var last = Clean(request.LastName);
                 var position = string.IsNullOrWhiteSpace(request.Position) ? null : Clean(request.Position);
@@ -270,8 +342,20 @@ namespace TipInAPI.Services
                     if (duplicates.Count > 0)
                         return CoachRosterResult.Warning("A player with this name already exists", new { code = "POSSIBLE_DUPLICATE", matches = duplicates });
 
-                    if (await JerseyInUseAsync(conn, tx, teamId, request.JerseyNumber, null))
-                        return CoachRosterResult.Warning("That jersey number is already used on this team", new { code = "JERSEY_IN_USE" });
+                    foreach (var destinationTeamId in selectedTeamIds)
+                    {
+                        if (await JerseyInUseAsync(
+                            conn,
+                            tx,
+                            destinationTeamId,
+                            request.JerseyNumber,
+                            null))
+                        {
+                            return CoachRosterResult.Warning(
+                                "That jersey number is already used on one or more selected teams",
+                                new { code = "JERSEY_IN_USE" });
+                        }
+                    }
                 }
 
                 playerId = Guid.NewGuid();
@@ -281,19 +365,58 @@ namespace TipInAPI.Services
                     VALUES (@PlayerId, @First, @Last, @Grade, @Position, @Jersey,
                             @OrgId, 1, SYSUTCDATETIME(), SYSUTCDATETIME())",
                     new { PlayerId = playerId, First = first, Last = last, Grade = request.Grade, Position = position, Jersey = request.JerseyNumber, OrgId = orgId }, tx);
-                await AddToTeamAsync(conn, tx, teamId, playerId, request.JerseyNumber, position);
+                foreach (var destinationTeamId in selectedTeamIds)
+                {
+                    await AddToTeamAsync(
+                        conn,
+                        tx,
+                        destinationTeamId,
+                        playerId,
+                        request.JerseyNumber,
+                        position);
+                    var entryId = await GetRosterEntryIdAsync(
+                        conn,
+                        tx,
+                        destinationTeamId,
+                        playerId);
+                    changedEntries.Add((destinationTeamId, entryId, "AddPlayer"));
+                }
             }
 
-            var entryId = await conn.ExecuteScalarAsync<Guid>(
-                "SELECT Id FROM RosterEntries WHERE TeamId = @TeamId AND PlayerId = @PlayerId",
-                new { TeamId = teamId, PlayerId = playerId }, tx);
-
-            await AuditAsync(conn, tx, actorId, teamId, playerId, entryId, action, null, null);
-            if (request.Confirm)
-                await AuditAsync(conn, tx, actorId, teamId, playerId, entryId, "ConfirmedWarning", null, null);
+            foreach (var entry in changedEntries)
+            {
+                await AuditAsync(
+                    conn,
+                    tx,
+                    actorId,
+                    entry.TeamId,
+                    playerId,
+                    entry.EntryId,
+                    entry.Action,
+                    null,
+                    null);
+                if (request.Confirm)
+                {
+                    await AuditAsync(
+                        conn,
+                        tx,
+                        actorId,
+                        entry.TeamId,
+                        playerId,
+                        entry.EntryId,
+                        "ConfirmedWarning",
+                        null,
+                        null);
+                }
+            }
 
             tx.Commit();
-            return CoachRosterResult.Ok(new { rosterEntryId = entryId, playerId });
+            return CoachRosterResult.Ok(new
+            {
+                rosterEntryId = changedEntries[0].EntryId,
+                playerId,
+                teamIds = selectedTeamIds
+            });
         }
 
         public async Task<CoachRosterResult> UpdatePlayerAsync(Guid actorId, Guid teamId, Guid rosterEntryId, UpdateRosterPlayerRequest request)
@@ -393,6 +516,18 @@ namespace TipInAPI.Services
                     UPDATE RosterEntries SET JerseyNumber = @Jersey, Position = @Position, UpdatedAt = SYSUTCDATETIME()
                     WHERE TeamId = @TeamId AND PlayerId = @PlayerId;",
                 new { PlayerId = playerId, TeamId = teamId, Jersey = jersey, Position = position }, tx);
+        }
+
+        private static Task<Guid> GetRosterEntryIdAsync(
+            IDbConnection conn,
+            IDbTransaction tx,
+            Guid teamId,
+            Guid playerId)
+        {
+            return conn.ExecuteScalarAsync<Guid>(
+                "SELECT Id FROM RosterEntries WHERE TeamId = @TeamId AND PlayerId = @PlayerId",
+                new { TeamId = teamId, PlayerId = playerId },
+                tx);
         }
 
         private static async Task<bool> JerseyInUseAsync(IDbConnection conn, IDbTransaction tx, Guid teamId, int? jersey, Guid? exceptEntryId)

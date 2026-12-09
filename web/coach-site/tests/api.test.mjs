@@ -9,7 +9,7 @@ test("API client preserves validation, conflict, and server errors", async () =>
     await loadConfig();
     for (const [status, message, code] of [
       [400, "Goalie selection required. Select a goalie as a starter.", null],
-      [400, "Varsity lineups need exactly 6 starters.", null],
+      [400, "Varsity lineups need exactly 5 skaters and 1 goalie.", null],
       [400, "Every participant must be on the team's active roster.", null],
       [409, "The lineup was changed by someone else.", "STALE_VERSION"],
       [409, "The lineup is signed and locked.", "LINEUP_LOCKED"],

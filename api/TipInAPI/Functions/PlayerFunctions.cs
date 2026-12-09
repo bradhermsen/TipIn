@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -17,17 +18,20 @@ namespace TipInAPI.Functions
         private readonly IAuthorizationService _authorizationService;
         private readonly ITeamAuthorizationService _teamAuthorizationService;
         private readonly ICoachTeamsService _coachTeamsService;
+        private readonly IPlayerImportService _playerImportService;
 
         public PlayersFunctions(
             IPlayersService service,
             IAuthorizationService authorizationService,
             ITeamAuthorizationService teamAuthorizationService,
-            ICoachTeamsService coachTeamsService)
+            ICoachTeamsService coachTeamsService,
+            IPlayerImportService playerImportService)
         {
             _service = service;
             _authorizationService = authorizationService;
             _teamAuthorizationService = teamAuthorizationService;
             _coachTeamsService = coachTeamsService;
+            _playerImportService = playerImportService;
         }
 
         private static bool IsTeamScopedRole(string role) =>
@@ -181,6 +185,183 @@ namespace TipInAPI.Functions
             var res = req.CreateResponse(HttpStatusCode.Created);
             await res.WriteAsJsonAsync(new { id });
             return res;
+        }
+
+        [Function("PreviewPlayerImport")]
+        public async Task<HttpResponseData> PreviewPlayerImport(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "players/import-preview")] HttpRequestData req,
+            CancellationToken cancellationToken)
+        {
+            var authorization = await AuthorizePlayerImportAsync(req);
+            if (authorization.Error != null)
+                return authorization.Error;
+
+            var request = await req.ReadFromJsonAsync<PlayerImportRequest>();
+            if (request == null)
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, "Invalid import payload.");
+
+            var teamError = await AuthorizeImportTeamsAsync(
+                req,
+                authorization.UserId!.Value,
+                authorization.Role!,
+                request.TeamIds);
+            if (teamError != null)
+                return teamError;
+
+            try
+            {
+                var preview = await _playerImportService.PreviewAsync(request, cancellationToken);
+                var response = req.CreateResponse();
+                await response.WriteAsJsonAsync(preview, HttpStatusCode.OK);
+                return response;
+            }
+            catch (ArgumentException ex)
+            {
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, ex.Message);
+            }
+        }
+
+        [Function("ImportPlayersToTeams")]
+        public async Task<HttpResponseData> ImportPlayersToTeams(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "players/import")] HttpRequestData req,
+            CancellationToken cancellationToken)
+        {
+            var authorization = await AuthorizePlayerImportAsync(req);
+            if (authorization.Error != null)
+                return authorization.Error;
+
+            var request = await req.ReadFromJsonAsync<PlayerImportRequest>();
+            if (request == null)
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, "Invalid import payload.");
+
+            var teamError = await AuthorizeImportTeamsAsync(
+                req,
+                authorization.UserId!.Value,
+                authorization.Role!,
+                request.TeamIds);
+            if (teamError != null)
+                return teamError;
+
+            try
+            {
+                var result = await _playerImportService.ImportAsync(request, cancellationToken);
+                var response = req.CreateResponse();
+                await response.WriteAsJsonAsync(result, HttpStatusCode.OK);
+                return response;
+            }
+            catch (ArgumentException ex)
+            {
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, ex.Message);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return await WriteImportErrorAsync(req, HttpStatusCode.Conflict, ex.Message);
+            }
+        }
+
+        [Function("AssignPlayersToTeams")]
+        public async Task<HttpResponseData> AssignPlayersToTeams(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "players/team-assignments")] HttpRequestData req,
+            CancellationToken cancellationToken)
+        {
+            var authorization = await AuthorizePlayerImportAsync(req);
+            if (authorization.Error != null)
+                return authorization.Error;
+
+            var request = await req.ReadFromJsonAsync<PlayerTeamAssignmentRequest>();
+            if (request == null)
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, "Invalid assignment payload.");
+
+            var teamError = await AuthorizeImportTeamsAsync(
+                req,
+                authorization.UserId!.Value,
+                authorization.Role!,
+                request.TeamIds);
+            if (teamError != null)
+                return teamError;
+
+            try
+            {
+                var result = await _playerImportService.AssignPlayersAsync(request, cancellationToken);
+                var response = req.CreateResponse();
+                await response.WriteAsJsonAsync(result, HttpStatusCode.OK);
+                return response;
+            }
+            catch (ArgumentException ex)
+            {
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, ex.Message);
+            }
+        }
+
+        private async Task<(Guid? UserId, string? Role, HttpResponseData? Error)> AuthorizePlayerImportAsync(
+            HttpRequestData req)
+        {
+            var token = AuthorizationHelper.ExtractBearerToken(req);
+            if (string.IsNullOrEmpty(token))
+            {
+                return (
+                    null,
+                    null,
+                    await AuthorizationHelper.UnauthorizedResponse(req, "No authorization token provided"));
+            }
+
+            var (isValid, userId, role) = _authorizationService.ValidateToken(token);
+            if (!isValid || !Guid.TryParse(userId, out var parsedUserId))
+            {
+                return (
+                    null,
+                    null,
+                    await AuthorizationHelper.UnauthorizedResponse(req, "Invalid or expired token"));
+            }
+
+            if (!_authorizationService.HasAnyRole(role, "SuperAdmin", "OrgAdmin"))
+            {
+                return (
+                    null,
+                    null,
+                    await AuthorizationHelper.ForbiddenResponse(
+                        req,
+                        "Only SuperAdmin or OrgAdmin can import players"));
+            }
+
+            return (parsedUserId, role, null);
+        }
+
+        private async Task<HttpResponseData?> AuthorizeImportTeamsAsync(
+            HttpRequestData req,
+            Guid userId,
+            string role,
+            IEnumerable<Guid>? teamIds)
+        {
+            var distinctTeamIds = (teamIds ?? Enumerable.Empty<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+
+            if (distinctTeamIds.Length == 0)
+                return await WriteImportErrorAsync(req, HttpStatusCode.BadRequest, "At least one destination team is required.");
+
+            foreach (var teamId in distinctTeamIds)
+            {
+                if (!await _teamAuthorizationService.CanAdminAccessTeamAsync(userId, role, teamId))
+                {
+                    return await AuthorizationHelper.ForbiddenResponse(
+                        req,
+                        "You can only import players into teams in your organization");
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<HttpResponseData> WriteImportErrorAsync(
+            HttpRequestData req,
+            HttpStatusCode status,
+            string message)
+        {
+            var response = req.CreateResponse();
+            await response.WriteAsJsonAsync(new { error = message }, status);
+            return response;
         }
 
         // =========================================================

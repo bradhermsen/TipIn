@@ -14,7 +14,7 @@ function loadEngine() {
   return engine;
 }
 
-export function openRosterImage(teamId, reload) {
+export function openRosterImage(teamId, reload, eligibleTeams) {
   let worker, imageUrl, closed = false, importing = false, rows = [], changed = false;
   let columns = ROSTER_COLUMNS.map(([field]) => field);
   const m = modal(`<h2>Import roster from image</h2>
@@ -126,6 +126,14 @@ export function openRosterImage(teamId, reload) {
       <div class="player-details"><div><label>Grade<input type="number" data-field="grade" min="1" max="12" value="${esc(r.grade)}" /></label></div>
       <div><label>Jersey #<input type="number" data-field="jerseyNumber" min="0" max="99" value="${esc(r.jerseyNumber)}" /></label></div>
       <div><label>Position<select data-field="position">${POSITIONS.map(([v, text]) => `<option value="${v}" ${r.position === v ? "selected" : ""}>${text}</option>`).join("")}</select></label></div></div>
+      <fieldset class="team-picker"><legend>Add to teams</legend>
+        ${eligibleTeams.map((team) => `<label class="check">
+          <input type="checkbox" data-team-id="${esc(team.teamId)}"
+            ${r.teamIds.includes(team.teamId) ? "checked" : ""} ${r.done ? "disabled" : ""} />
+          ${esc(team.teamDisplayName || "Team")}
+        </label>`).join("")}
+      </fieldset>
+      <p class="small muted">Jersey and position will be used for every selected team.</p>
       <div data-feedback>${r.message || validateImportRow(r) || !r.grade || !r.jerseyNumber || !r.position
         ? `<div class="msg ${r.done ? "ok" : "warn"}">${esc(r.message || validateImportRow(r) || "Some fields were not recognized. Verify against the image; optional fields may remain blank.")}</div>`
         : `<p class="small muted">Review all fields against the image.</p>`}</div>
@@ -140,6 +148,18 @@ export function openRosterImage(teamId, reload) {
           $("#reviewed", m.el).checked = false; $("#import-players", m.el).disabled = true;
         };
       });
+      box.querySelectorAll("[data-team-id]").forEach((input) => {
+        input.onchange = () => {
+          const selected = new Set(r.teamIds);
+          if (input.checked) selected.add(input.dataset.teamId);
+          else selected.delete(input.dataset.teamId);
+          r.teamIds = [...selected];
+          r.confirm = false;
+          r.existingPlayerId = null;
+          $("#reviewed", m.el).checked = false;
+          $("#import-players", m.el).disabled = true;
+        };
+      });
     });
   };
   $("#build-preview", m.el).onclick = () => {
@@ -147,7 +167,7 @@ export function openRosterImage(teamId, reload) {
     const parsed = parseRosterText($("#ocr-text", m.el).value, columns);
     if (!parsed.length) return error("No player rows found. Add or correct the roster text first.");
     if (parsed.length > 60) return error("Import at most 60 rows at a time. Remove headings and non-player text.");
-    rows = parsed.map((r) => ({ ...r, selected: true }));
+    rows = parsed.map((r) => ({ ...r, selected: true, teamIds: [teamId] }));
     $("#reviewed", m.el).checked = false; $("#import-players", m.el).disabled = true;
     $("#import-error", m.el).textContent = "";
     draw();
@@ -159,6 +179,11 @@ export function openRosterImage(teamId, reload) {
     for (const row of pending) {
       const invalid = validateImportRow(row);
       if (invalid) { row.message = invalid; draw(); return error("Correct the highlighted row before adding players."); }
+      if (!row.teamIds.length) {
+        row.message = "Select at least one team.";
+        draw();
+        return error("Select at least one team for every included player.");
+      }
     }
     importing = true;
     m.el.querySelectorAll("button, input, select, textarea").forEach((el) => { el.disabled = true; });
@@ -171,7 +196,7 @@ export function openRosterImage(teamId, reload) {
             firstName: row.firstName.trim(), lastName: row.lastName.trim(),
             grade: row.grade === "" ? null : Number(row.grade),
             jerseyNumber: row.jerseyNumber === "" ? null : Number(row.jerseyNumber),
-            position: row.position || null, confirm: !!row.confirm,
+            position: row.position || null, teamIds: row.teamIds, confirm: !!row.confirm,
           } });
           row.done = true; row.selected = false; row.message = "Added to roster"; changed = true;
         } catch (err) {

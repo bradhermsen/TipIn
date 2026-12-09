@@ -68,6 +68,8 @@ namespace TipInAPI.Repositories
             const string sql = @"
                 SELECT 
                     t.Id AS TeamId, 
+                    t.OrganizationId,
+                    t.SeasonId,
                     t.Name AS TeamName,
                     l.Name AS LevelName,
                     t.TeamType,
