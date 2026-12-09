@@ -88,7 +88,7 @@ namespace TipInAPI.Tests
         }
 
         [Fact]
-        public async Task Varsity_RequiresExactlySixStarters()
+        public async Task Varsity_RequiresExactlyFiveSkatersAndOneGoalie()
         {
             SetLevel("Varsity");
             BuildRoster(8);
@@ -96,6 +96,14 @@ namespace TipInAPI.Tests
             Assert.Equal(CoachRosterOutcome.Invalid, (await Save(0, _players, _players.Take(5))).Outcome);
             Assert.Equal(CoachRosterOutcome.Invalid, (await Save(0, _players, _players.Take(7))).Outcome);
             Assert.Equal(CoachRosterOutcome.Ok, (await Save(0, _players, _players.Take(6))).Outcome);
+
+            using (var conn = _db.Factory.CreateConnection())
+                conn.Execute("UPDATE RosterEntries SET Position = 'G' WHERE TeamId = @t AND PlayerId = @p",
+                    new { t = _db.HostTeamId, p = _players[1] });
+
+            var twoGoalies = await Save(1, _players, _players.Take(6));
+            Assert.Equal(CoachRosterOutcome.Invalid, twoGoalies.Outcome);
+            Assert.Equal("Varsity lineups need exactly 5 skaters and 1 goalie.", twoGoalies.Message);
         }
 
         [Fact]
@@ -106,12 +114,22 @@ namespace TipInAPI.Tests
 
             var noGoalie = await Save(0, _players, _players.Skip(1).Take(6));
             Assert.Equal(CoachRosterOutcome.Invalid, noGoalie.Outcome);
-            Assert.Equal("Goalie selection required. Select a goalie as a starter.", noGoalie.Message);
+            Assert.Equal("Varsity lineups need exactly 5 skaters and 1 goalie.", noGoalie.Message);
             var inactiveStarter = await Save(0, _players.Take(5), _players.Take(6));
             Assert.Equal(CoachRosterOutcome.Invalid, inactiveStarter.Outcome);
             Assert.Equal("Every starter must be a participant.", inactiveStarter.Message);
             var tooFew = await Save(0, _players, _players.Take(5));
-            Assert.Equal("Varsity lineups need exactly 6 starters.", tooFew.Message);
+            Assert.Equal("Varsity lineups need exactly 5 skaters and 1 goalie.", tooFew.Message);
+        }
+
+        [Fact]
+        public async Task Jv_RequiresGoalieAndAllowsOptionalSkaterStarters()
+        {
+            SetLevel("JV");
+            BuildRoster(6);
+
+            Assert.Equal(CoachRosterOutcome.Ok, (await Save(0, _players, _players.Take(1))).Outcome);
+            Assert.Equal(CoachRosterOutcome.Ok, (await Save(1, _players, _players.Take(4))).Outcome);
         }
 
         [Fact]
@@ -126,6 +144,20 @@ namespace TipInAPI.Tests
             var roster = await new CoachRosterService(_db.Factory).GetRosterAsync(_db.HostTeamId);
             Assert.True(roster.Single(p => p.PlayerId == _players[0]).IsGoalie);
             Assert.Equal(CoachRosterOutcome.Ok, (await Save(0, _players, _players)).Outcome);
+        }
+
+        [Fact]
+        public async Task LineupState_IncludesTeamDisplayName()
+        {
+            SetLevel("Varsity");
+            using (var conn = _db.Factory.CreateConnection())
+                conn.Execute("UPDATE Teams SET Name = 'Winona Winhawk', TeamType = 'Boys' WHERE Id = @id",
+                    new { id = _db.HostTeamId });
+
+            var result = await _lineups.GetAsync(_gameId, _db.HostTeamId);
+            var state = Assert.IsType<LineupState>(result.Data);
+
+            Assert.Equal("Winona Winhawk Varsity - Boys", state.TeamDisplayName);
         }
 
         [Fact]
