@@ -139,6 +139,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .msg.error { background: rgba(255, 107, 102, 0.12); border: 1px solid var(--danger); color: #ffd2d0; }
 .msg.warn { background: rgba(255, 167, 51, 0.12); border: 1px solid var(--orange-2); color: #ffe2bd; }
 .msg.ok { background: rgba(60, 207, 145, 0.12); border: 1px solid var(--ok); color: #c9f4e2; }
+.lineup-team-name { margin: -8px 0 12px; color: var(--orange-2); font-size: 20px; }
+.lineup-requirement { border: 1px solid var(--orange); background: rgba(255, 123, 0, 0.1); }
+.lineup-requirement .small { margin-top: 6px; color: var(--muted); }
 
 .tabs { display: flex; gap: 6px; margin: 8px 0 12px; }
 .tabs button { flex: 1; background: var(--navy-2); color: var(--muted); border: 1px solid var(--line); }

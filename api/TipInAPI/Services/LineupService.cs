@@ -15,6 +15,7 @@ namespace TipInAPI.Services
     {
         public Guid GameId { get; set; }
         public Guid TeamId { get; set; }
+        public string TeamDisplayName { get; set; } = "";
         public string? LevelName { get; set; }
         public bool IsVarsity { get; set; }
         public int Version { get; set; }
@@ -123,8 +124,11 @@ namespace TipInAPI.Services
             public Guid HomeTeamId { get; set; }
             public Guid AwayTeamId { get; set; }
             public string? Status { get; set; }
+            public string? TeamName { get; set; }
             public string? LevelName { get; set; }
+            public string? TeamType { get; set; }
             public bool IsTipInManaged { get; set; }
+            public string TeamDisplayName => Infrastructure.TeamNameFormatter.Format(TeamName, LevelName, TeamType);
         }
 
         private sealed class LineupRow
@@ -170,7 +174,7 @@ namespace TipInAPI.Services
         private static async Task<GameRow?> LoadGameAsync(IDbConnection conn, IDbTransaction? tx, Guid gameId, Guid teamId)
         {
             return await conn.QueryFirstOrDefaultAsync<GameRow>(@"
-                SELECT g.HomeTeamId, g.AwayTeamId, g.Status, l.Name AS LevelName,
+                SELECT g.HomeTeamId, g.AwayTeamId, g.Status, t.Name AS TeamName, l.Name AS LevelName, t.TeamType,
                     CAST(CASE WHEN homeOrg.OrganizationType='Managed' AND ISNULL(homeTeam.IsExternal,0)=0 THEN 1 ELSE 0 END AS bit) AS IsTipInManaged
                 FROM dbo.Games g
                 INNER JOIN dbo.Teams t ON t.Id = @TeamId
@@ -211,20 +215,21 @@ namespace TipInAPI.Services
             if (participants.Any(p => !rosterIds.Contains(p))) return "Every participant must be on the team's active roster.";
             if (starters.Any(s => !participants.Contains(s))) return "Every starter must be a participant.";
 
-            if (IsVarsity(levelName) && starters.Count != 6) return "Varsity lineups need exactly 6 starters.";
+            var starterRows = starters.Select(s => roster.First(r => r.PlayerId == s)).ToList();
+            if (IsVarsity(levelName)
+                && (starterRows.Count != 6 || starterRows.Count(IsGoalie) != 1))
+                return "Varsity lineups need exactly 5 skaters and 1 goalie.";
             if (starters.Count == 0) return "Select at least one starter.";
-            if (!starters.Any(s => IsGoalie(roster.First(r => r.PlayerId == s)))) return "Goalie selection required. Select a goalie as a starter.";
+            if (!starterRows.Any(IsGoalie)) return "Goalie selection required. Select a goalie as a starter.";
             return null;
         }
 
-        private static LineupState BuildState(Guid gameId, Guid teamId, string? level, LineupRow? row, EventRow? last)
+        private static LineupState BuildState(Guid gameId, Guid teamId, GameRow game, LineupRow? row, EventRow? last)
         {
             var state = new LineupState
             {
-                GameId = gameId,
-                TeamId = teamId,
-                LevelName = level,
-                IsVarsity = IsVarsity(level),
+                GameId = gameId, TeamId = teamId, TeamDisplayName = game.TeamDisplayName,
+                LevelName = game.LevelName, IsVarsity = IsVarsity(game.LevelName),
                 Version = row?.Version ?? 0,
                 ParticipantIds = ParseIds(row?.ParticipantIdsJson),
                 StarterIds = ParseIds(row?.StarterIdsJson),
@@ -250,7 +255,7 @@ namespace TipInAPI.Services
                 "SELECT ParticipantIdsJson, StarterIdsJson, Version FROM dbo.GameLineups WHERE GameId = @GameId AND TeamId = @TeamId;",
                 new { GameId = gameId, TeamId = teamId });
             var last = await LatestEventAsync(conn, null, gameId, teamId);
-            return CoachRosterResult.Ok(BuildState(gameId, teamId, game.LevelName, row, last));
+            return CoachRosterResult.Ok(BuildState(gameId, teamId, game, row, last));
         }
 
         public async Task<CoachRosterResult> SaveAsync(Guid gameId, Guid teamId, LineupActor actor, SaveLineupRequest request)
@@ -279,7 +284,7 @@ namespace TipInAPI.Services
             var currentVersion = current?.Version ?? 0;
             if (request.ExpectedVersion != currentVersion)
                 return CoachRosterResult.Warning("The lineup was changed by someone else.",
-                    new { code = "STALE_VERSION", currentVersion, current = BuildState(gameId, teamId, game.LevelName, current, last) });
+                    new { code = "STALE_VERSION", currentVersion, current = BuildState(gameId, teamId, game, current, last) });
 
             var newVersion = currentVersion + 1;
             var args = new
@@ -313,7 +318,8 @@ namespace TipInAPI.Services
 
             return CoachRosterResult.Ok(new LineupState
             {
-                GameId = gameId, TeamId = teamId, LevelName = game.LevelName, IsVarsity = IsVarsity(game.LevelName),
+                GameId = gameId, TeamId = teamId, TeamDisplayName = game.TeamDisplayName,
+                LevelName = game.LevelName, IsVarsity = IsVarsity(game.LevelName),
                 Version = newVersion, ParticipantIds = participants, StarterIds = starters,
             });
         }
