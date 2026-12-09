@@ -189,7 +189,7 @@ namespace TipInAPI.Functions
 
         [Function("AdminUnlockLineup")]
         public async Task<HttpResponseData> AdminUnlock(
-            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "admin/games/{gameId:guid}/teams/{teamId:guid}/lineup/unlock")] HttpRequestData req,
+            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "lineup-admin/games/{gameId:guid}/teams/{teamId:guid}/unlock")] HttpRequestData req,
             Guid gameId, Guid teamId)
         {
             var (caller, error) = await AuthorizeCoachAsync(req, teamId, true);
