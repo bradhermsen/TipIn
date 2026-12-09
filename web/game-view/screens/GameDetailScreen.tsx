@@ -19,6 +19,11 @@ import type {
   ApiGameSummaryReport,
   ApiTeamCoach,
 } from "../types/gameView";
+import {
+  buildGoalFeedEvents,
+  formatEventTime,
+  parseClockToSeconds,
+} from "../services/gameEventFeed";
 import { getScoreboardStatus, isFinalStatus } from "../services/scoreboardStatus";
 import "../styles/game-view.css";
 
@@ -38,25 +43,6 @@ function readSelectedTeamIdFromLocation() {
   if (typeof window === "undefined") return "";
   const params = new URLSearchParams(window.location.search);
   return params.get("teamId") || "";
-}
-
-function formatEventTime(period?: number, timeInPeriod?: string) {
-  if (period && timeInPeriod) {
-    return `P${period} ${timeInPeriod}`;
-  }
-  if (period) return `P${period}`;
-  if (timeInPeriod) return timeInPeriod;
-  return "Time N/A";
-}
-
-function parseClockToSeconds(timeInPeriod?: string): number {
-  const raw = String(timeInPeriod || "").trim();
-  const match = raw.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return -1;
-  const minutes = Number(match[1]);
-  const seconds = Number(match[2]);
-  if (!Number.isFinite(minutes) || !Number.isFinite(seconds)) return -1;
-  return minutes * 60 + seconds;
 }
 
 function normalizeTeamType(raw?: string | null): string {
@@ -316,24 +302,7 @@ export function GameDetailScreen() {
         setGoalieStatsNotice(rosterBundle.goalieStatsNotice || "");
 
         const mappedEvents = [
-          ...(summary?.goals || []).map((goal) => ({
-            eventId: `goal-${goal.eventId}`,
-            eventType: "goal" as const,
-            title: `${goal.teamName} GOAL - ${goal.scorerName || "Goal"}`,
-            subtitle: (() => {
-              const details = [goal.strength || "EV"];
-              if (goal.assist1Name) {
-                details.push(`A1: ${goal.assist1Name}`);
-              }
-              if (goal.assist2Name) {
-                details.push(`A2: ${goal.assist2Name}`);
-              }
-              return details.join(" • ");
-            })(),
-            createdAtIso: formatEventTime(goal.period, goal.timeInPeriod),
-            sortPeriod: Number(goal.period) || 0,
-            sortTimeSeconds: parseClockToSeconds(goal.timeInPeriod),
-          })),
+          ...buildGoalFeedEvents(summary?.goals || []),
           ...(summary?.penalties || []).map((penalty) => ({
             eventId: `penalty-${penalty.eventId}`,
             eventType: "penalty" as const,
