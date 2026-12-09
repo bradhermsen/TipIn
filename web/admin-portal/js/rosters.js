@@ -25,6 +25,7 @@ let rosterImportState = {
   preview: null,
   managerBackup: null,
 };
+let rosterImportPreviewSequence = 0;
 
 let globalFilters = {
   search: "",
@@ -1251,6 +1252,31 @@ function resetRosterImportPreview() {
   }
 }
 
+function getRosterImportResultLabel(status) {
+  if (status === "new") return "New";
+  if (status === "existing") return "Add";
+  if (status === "alreadyAssigned" || status === "excluded") return "Skip";
+  return "Fix";
+}
+
+function getRosterImportTeamLabel(team, fallback) {
+  return (team?.levelName || team?.name || fallback || "").toString().trim();
+}
+
+function setRosterImportPlayerField(player, field, value) {
+  if (field === "fullName") {
+    player.fullName = value.toString().trim();
+    return;
+  }
+  if (field === "position") {
+    player.position = value || null;
+    return;
+  }
+  if (field === "jerseyNumber" || field === "grade") {
+    player[field] = value === "" ? null : Number(value);
+  }
+}
+
 function renderRosterImportPreview(preview) {
   const summary = document.getElementById("rosterImportPreviewSummary");
   const rows = document.getElementById("rosterImportPreviewRows");
@@ -1282,18 +1308,19 @@ function renderRosterImportPreview(preview) {
 
   const teamColumns = preview.teamIds.map((teamId) => {
     const team = allTeams.find((candidate) => candidate.teamId === teamId);
-    const label = team
-      ? [team.name, team.levelName].filter(Boolean).join(" ")
-      : teamId;
+    const label = getRosterImportTeamLabel(team, teamId);
     return { teamId, label };
   });
 
   rows.innerHTML = `
-    <table class="data-table">
+    <table class="data-table roster-import-preview-table">
       <thead>
         <tr>
-          <th>Line</th>
+          <th>Ln</th>
           <th>Player</th>
+          <th>#</th>
+          <th>Pos</th>
+          <th>Yr</th>
           ${teamColumns.map((team) =>
             `<th>${escapeRosterImportHtml(team.label)}</th>`).join("")}
           <th>Status</th>
@@ -1301,29 +1328,81 @@ function renderRosterImportPreview(preview) {
         </tr>
       </thead>
       <tbody>
-        ${preview.players.map((player) => `
+        ${preview.players.map((player, playerIndex) => {
+          const importPlayer = rosterImportState.players[playerIndex] || {};
+          const result = getRosterImportResultLabel(player.status);
+          return `
           <tr>
-            <td>${player.lineNumber}</td>
-            <td>${escapeRosterImportHtml(player.fullName)}</td>
+            <td class="roster-import-line">${player.lineNumber}</td>
+            <td>
+              <input type="text" class="nf-input roster-import-player-field roster-import-player-name"
+                data-player-index="${playerIndex}" data-field="fullName"
+                value="${escapeRosterImportHtml(importPlayer.fullName || player.fullName)}"
+                aria-label="Player name for line ${player.lineNumber}" />
+            </td>
+            <td>
+              <input type="number" class="nf-input roster-import-player-field roster-import-number"
+                data-player-index="${playerIndex}" data-field="jerseyNumber" min="0" max="99"
+                value="${escapeRosterImportHtml(importPlayer.jerseyNumber ?? "")}"
+                aria-label="Jersey number for ${escapeRosterImportHtml(player.fullName)}" />
+            </td>
+            <td>
+              <select class="nf-input roster-import-player-field roster-import-position"
+                data-player-index="${playerIndex}" data-field="position"
+                aria-label="Position for ${escapeRosterImportHtml(player.fullName)}">
+                ${[
+                  ["", "-"],
+                  ["F", "F"],
+                  ["D", "D"],
+                  ["G", "G"],
+                ].map(([value, label]) =>
+                  `<option value="${value}" ${importPlayer.position === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>
+            </td>
+            <td>
+              <select class="nf-input roster-import-player-field roster-import-grade"
+                data-player-index="${playerIndex}" data-field="grade"
+                aria-label="Grade or year for ${escapeRosterImportHtml(player.fullName)}">
+                ${[
+                  ["", "-"],
+                  [9, "9"],
+                  [10, "10"],
+                  [11, "11"],
+                  [12, "12"],
+                ].map(([value, label]) =>
+                  `<option value="${value}" ${importPlayer.grade === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>
+            </td>
             ${teamColumns.map((team) => `
-              <td>
+              <td class="roster-import-team-cell">
                 <input
                   type="checkbox"
                   class="roster-import-player-team"
-                  data-player-index="${player.lineNumber - 2}"
+                  data-player-index="${playerIndex}"
                   data-team-id="${team.teamId}"
                   ${player.selectedTeamIds.includes(team.teamId) ? "checked" : ""}
                   aria-label="${escapeRosterImportHtml(`${player.fullName}: ${team.label}`)}"
                 />
               </td>
             `).join("")}
-            <td>${escapeRosterImportHtml(statusLabels[player.status] || player.status)}</td>
-            <td>${escapeRosterImportHtml(player.message)}</td>
+            <td title="${escapeRosterImportHtml(player.message)}">${escapeRosterImportHtml(statusLabels[player.status] || player.status)}</td>
+            <td title="${escapeRosterImportHtml(player.message)}"><strong>${result}</strong></td>
           </tr>
-        `).join("")}
+        `; }).join("")}
       </tbody>
     </table>
   `;
+
+  document.querySelectorAll(".roster-import-player-field").forEach((field) => {
+    field.onchange = async () => {
+      const playerIndex = Number.parseInt(field.dataset.playerIndex, 10);
+      const player = rosterImportState.players[playerIndex];
+      if (!player) return;
+      setRosterImportPlayerField(player, field.dataset.field, field.value);
+      rosterImportState.preview = null;
+      await previewRosterImport();
+    };
+  });
 
   document.querySelectorAll(".roster-import-player-team").forEach((checkbox) => {
     checkbox.onchange = async () => {
@@ -1338,6 +1417,7 @@ function renderRosterImportPreview(preview) {
         selected.delete(checkbox.dataset.teamId);
       }
       player.teamIds = [...selected];
+      rosterImportState.preview = null;
       await previewRosterImport();
     };
   });
@@ -1357,11 +1437,15 @@ function closeRosterImportModal() {
     preview: null,
     managerBackup: null,
   };
+  rosterImportPreviewSequence++;
 }
 
 async function previewRosterImport() {
+  const requestSequence = ++rosterImportPreviewSequence;
   const teamIds = getSelectedRosterImportTeamIds();
   if (teamIds.length === 0) {
+    rosterImportState.preview = null;
+    resetRosterImportPreview();
     showMessage("Select at least one destination team.", "warning", 3000);
     return;
   }
@@ -1384,9 +1468,11 @@ async function previewRosterImport() {
       teamIds,
       rosterImportState.players,
     );
+    if (requestSequence !== rosterImportPreviewSequence) return;
     rosterImportState.preview = preview;
     renderRosterImportPreview(preview);
   } catch (error) {
+    if (requestSequence !== rosterImportPreviewSequence) return;
     console.error("Roster import preview failed:", error);
     resetRosterImportPreview();
     showMessage(error.message || "Failed to preview roster import.", "error", 4500);
