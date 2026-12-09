@@ -1252,6 +1252,7 @@ void serviceGatewayState() {
     WifiEventRecord event;
     while (wifiEventQueue && xQueueReceive(wifiEventQueue, &event, 0) == pdTRUE) {
         if (event.type == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+            wifiRecovery.connectionStable = false;
             lastWifiDisconnectReason = event.reason;
             lastWifiDisconnectAtMs = millis();
             wifiDisconnectCount++;
@@ -1263,6 +1264,7 @@ void serviceGatewayState() {
             logMsg("[WiFi] IP acquired: " + WiFi.localIP().toString() +
                 " RSSI=" + String(WiFi.RSSI()));
         } else {
+            wifiRecovery.connectionStable = false;
             wifiTestHasIp = false;
             logMsg("[WiFi] Station lost its IP address.");
         }
@@ -1362,6 +1364,13 @@ void serviceGatewayState() {
             WiFi.mode(WIFI_AP_STA);
             if (startSetupAp()) {
                 logMsg("[WiFi] Prolonged outage; setup AP enabled while station recovery continues.");
+            }
+        } else if (action == tipin::RecoveryAction::DisableAp) {
+            if (WiFi.mode(WIFI_STA)) {
+                wifiRecovery.fallbackAp = false;
+                logMsg("[WiFi] Connection stable for 30 seconds; setup AP disabled.");
+            } else {
+                logMsg("[WiFi] ERROR: setup AP shutdown failed; retrying after 30 seconds.");
             }
         }
     }

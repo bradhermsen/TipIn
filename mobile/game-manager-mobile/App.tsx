@@ -20,6 +20,12 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  buildRunningGameStats,
+  formatCompactRunningTotal,
+  formatOrdinal,
+  type RunningEventTotals,
+} from "./gameFeedStats";
 
 type AccessRole = "GM" | "SM" | "CA" | "AD";
 type GameMode = "basic" | "clock" | "scoreboard";
@@ -1236,7 +1242,11 @@ function formatPlayerPickerLabel(player: RosterPlayer) {
   return `#${jersey} - ${player.fullName} (${position})`;
 }
 
-function buildEventPreview(event: GameFeedEvent, roster: RosterPlayer[]) {
+function buildEventPreview(
+  event: GameFeedEvent,
+  roster: RosterPlayer[],
+  runningTotals?: RunningEventTotals,
+) {
   if (event.eventType !== "Goal" && event.eventType !== "Penalty") return null;
 
   function playerLabel(playerId?: string, recordedName?: string) {
@@ -1247,12 +1257,30 @@ function buildEventPreview(event: GameFeedEvent, roster: RosterPlayer[]) {
 
   const details = [];
   if (event.eventType === "Goal") {
-    details.push({ label: "Scored by", value: playerLabel(event.playerId, event.playerName) });
+    const goalSuffix = runningTotals?.goalTotal
+      ? ` — ${formatOrdinal(runningTotals.goalTotal)} goal of the game`
+      : "";
+    details.push({
+      label: "Scored by",
+      value: `${playerLabel(event.playerId, event.playerName)}${goalSuffix}`,
+    });
     if (event.assist1Id || event.assist1Name?.trim()) {
-      details.push({ label: "Assist", value: playerLabel(event.assist1Id, event.assist1Name) });
+      const assistSuffix = runningTotals?.assist1Total
+        ? ` — ${formatOrdinal(runningTotals.assist1Total)} assist of the game`
+        : "";
+      details.push({
+        label: "First assist",
+        value: `${playerLabel(event.assist1Id, event.assist1Name)}${assistSuffix}`,
+      });
     }
     if (event.assist2Id || event.assist2Name?.trim()) {
-      details.push({ label: "Assist", value: playerLabel(event.assist2Id, event.assist2Name) });
+      const assistSuffix = runningTotals?.assist2Total
+        ? ` — ${formatOrdinal(runningTotals.assist2Total)} assist of the game`
+        : "";
+      details.push({
+        label: "Second assist",
+        value: `${playerLabel(event.assist2Id, event.assist2Name)}${assistSuffix}`,
+      });
     }
     if (details.length === 1) details.push({ label: "Assists", value: "Unassisted" });
     if (event.strength) details.push({ label: "Strength", value: event.strength });
@@ -2229,8 +2257,16 @@ export default function App() {
   const isGoalieModalOpen = Boolean(goalieModal?.visible);
   const isTimeoutModalOpen = Boolean(timeoutModal?.visible);
   const isEventActionModalOpen = Boolean(eventActionModal?.visible);
+  const runningEventStats = useMemo(
+    () => buildRunningGameStats(eventFeed),
+    [eventFeed],
+  );
   const eventPreview = eventActionModal
-    ? buildEventPreview(eventActionModal.event, getRosterForTeam(eventActionModal.event.teamId))
+    ? buildEventPreview(
+        eventActionModal.event,
+        getRosterForTeam(eventActionModal.event.teamId),
+        runningEventStats[eventActionModal.event.localId],
+      )
     : null;
   const isEventDeleteConfirmModalOpen = Boolean(
     eventDeleteConfirmModal?.visible,
@@ -12328,15 +12364,27 @@ export default function App() {
                         {event.eventType === "Goal" ? (
                           <>
                             <Text style={styles.eventTitle}>
-                              {event.teamName} GOAL - {event.playerName}
+                              {event.teamName} GOAL -{" "}
+                              {formatCompactRunningTotal(
+                                event.playerName,
+                                runningEventStats[event.localId]?.goalTotal,
+                              )}
                             </Text>
                             <Text style={styles.eventSubtitle}>
                               {event.strength}
                               {event.assist1Name
-                                ? ` • A1: ${event.assist1Name}`
+                                ? ` • A1: ${formatCompactRunningTotal(
+                                    event.assist1Name,
+                                    runningEventStats[event.localId]
+                                      ?.assist1Total,
+                                  )}`
                                 : ""}
                               {event.assist2Name
-                                ? ` • A2: ${event.assist2Name}`
+                                ? ` • A2: ${formatCompactRunningTotal(
+                                    event.assist2Name,
+                                    runningEventStats[event.localId]
+                                      ?.assist2Total,
+                                  )}`
                                 : ""}
                             </Text>
                           </>
