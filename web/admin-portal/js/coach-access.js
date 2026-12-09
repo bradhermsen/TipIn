@@ -60,6 +60,12 @@ const CoachAccessUi = {
     el.style.color = isError ? "#b00020" : "inherit";
   },
 
+  toUtcDate(value) {
+    if (!value) return null;
+    const hasTimeZone = /(?:z|[+-]\d{2}:\d{2})$/i.test(value);
+    return new Date(hasTimeZone ? value : `${value}Z`);
+  },
+
   async refreshLineups() {
     const body = document.getElementById("lineupBody");
     body.textContent = "Loading…";
@@ -70,7 +76,8 @@ const CoachAccessUi = {
       try {
         const lineup = await CoachAccessApi.getLineup(gameId, side.teamId);
         if (lineup.locked) {
-          const when = lineup.signedAtUtc ? new Date(lineup.signedAtUtc).toLocaleString() : "";
+          const signedAt = this.toUtcDate(lineup.signedAtUtc);
+          const when = signedAt ? signedAt.toLocaleString() : "";
           detail = `Signed by ${this.escape(lineup.signedBy)} ${this.escape(when)}${lineup.signedVerified ? "" : " (tablet, unverified)"}
             <button class="nf-btn nf-btn-danger" data-unlock="${side.teamId}" style="margin-left:8px">Unlock</button>`;
         } else if (lineup.version > 0) {

@@ -48,10 +48,12 @@ const CoachAccessApi = {
   },
 
   async unlockLineup(gameId, teamId, reason) {
-    const res = await authFetch(`/admin/games/${gameId}/teams/${teamId}/lineup/unlock`, {
+    const res = await authFetch(`/lineup-admin/games/${gameId}/teams/${teamId}/unlock`, {
       method: "POST",
       body: JSON.stringify({ reason }),
     });
-    if (!res.ok) throw new Error(await this.readError(res, "Failed to unlock lineup"));
+    if (!res.ok) {
+      throw new Error(await this.readError(res, `Failed to unlock lineup (${res.status})`));
+    }
   },
 };
