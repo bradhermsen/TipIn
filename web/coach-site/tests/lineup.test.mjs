@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { starterProgress, starterRequirement } from "../js/lineup.js";
+import { initialParticipantIds, starterProgress, starterRequirement } from "../js/lineup.js";
 
 const roster = [
   { playerId: "g1", position: "G" },
@@ -29,5 +29,32 @@ test("lineup progress reports goalie and skater selections", () => {
   assert.equal(
     starterProgress(false, roster, []),
     "Goalie not selected · 0 optional skaters selected",
+  );
+});
+
+test("new game lineups default every roster player to active", () => {
+  assert.deepEqual(
+    initialParticipantIds(
+      { version: 0, participantIds: [] },
+      roster,
+    ),
+    ["g1", "g2", "s1", "s2", "s3", "s4", "s5"],
+  );
+});
+
+test("saved game lineups preserve the coach's active player choices", () => {
+  assert.deepEqual(
+    initialParticipantIds(
+      { version: 2, participantIds: ["g1", "s1", "removed-player"] },
+      roster,
+    ),
+    ["g1", "s1"],
+  );
+  assert.deepEqual(
+    initialParticipantIds(
+      { version: 1, participantIds: [] },
+      roster,
+    ),
+    [],
   );
 });
