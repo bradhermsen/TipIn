@@ -19,6 +19,14 @@ export function starterProgress(isVarsity, roster, starterIds) {
     : `${goalies ? "Goalie selected" : "Goalie not selected"} · ${skaters} optional skater${skaters === 1 ? "" : "s"} selected`;
 }
 
+export function initialParticipantIds(state, roster) {
+  const rosterIds = new Set(roster.map((player) => player.playerId));
+  const participantIds = state.version === 0
+    ? roster.map((player) => player.playerId)
+    : state.participantIds;
+  return participantIds.filter((id) => rosterIds.has(id));
+}
+
 export async function renderGames(app, teamId, navigate) {
   app.innerHTML = `<p class="muted">Loading games…</p>`;
   const header = await teamHeader(teamId, "games");
@@ -62,7 +70,7 @@ export async function renderLineup(app, teamId, gameId, navigate) {
   roster.sort((a, b) => (a.jerseyNumber ?? 999) - (b.jerseyNumber ?? 999) || a.lastName.localeCompare(b.lastName));
 
   const rosterIds = new Set(roster.map((p) => p.playerId));
-  let participants = new Set(state.participantIds.filter((id) => rosterIds.has(id)));
+  let participants = new Set(initialParticipantIds(state, roster));
   let starters = new Set(state.starterIds.filter((id) => participants.has(id)));
   let dirty = false;
 
