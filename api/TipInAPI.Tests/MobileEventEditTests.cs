@@ -78,7 +78,8 @@ namespace TipInAPI.Tests
                     eventType, teamId = db.VisitorTeamId, playerId = newPlayer,
                     assist1Id = assist, assist2Id = (Guid?)null, strength = "Power Play",
                     period = 2, timeInPeriod = "09:30", infraction = "Tripping", durationMinutes = 5,
-                    penaltyType = "Major", suspensionBehavior = "review", requiresRefereeNotes = true, reviewRequired = true
+                    penaltyType = "Major", suspensionBehavior = "review", requiresRefereeNotes = true, reviewRequired = true,
+                    goalPenaltyDisposition = "NoTimeServedDueToGoal", relatedGoalClientEventId = "goal-local"
                 });
                 var eventRef = useClientRef ? clientRef : eventId.ToString();
                 Assert.Equal(HttpStatusCode.NoContent, (await mobile.UpdateGameEventForMobile(request, game, eventRef)).StatusCode);
@@ -91,6 +92,8 @@ namespace TipInAPI.Tests
                 {
                     Assert.Equal("Major", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.PenaltyType') FROM GameEvents WHERE Id=@eventId", new { eventId }));
                     Assert.Equal("true", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.ReviewRequired') FROM GameEvents WHERE Id=@eventId", new { eventId }));
+                    Assert.Equal("NoTimeServedDueToGoal", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.GoalPenaltyDisposition') FROM GameEvents WHERE Id=@eventId", new { eventId }));
+                    Assert.Equal("goal-local", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.RelatedGoalClientEventId') FROM GameEvents WHERE Id=@eventId", new { eventId }));
                 }
 
                 var summary = await publicView.GetSummary(new TestRequest(new TestContext(services)), game);
@@ -105,6 +108,8 @@ namespace TipInAPI.Tests
                 {
                     Assert.Equal("Tripping", row.GetProperty("infraction").GetString());
                     Assert.Equal(5, row.GetProperty("durationMinutes").GetInt32());
+                    Assert.Equal("NoTimeServedDueToGoal", row.GetProperty("goalPenaltyDisposition").GetString());
+                    Assert.Equal("goal-local", row.GetProperty("relatedGoalClientEventId").GetString());
                 }
                 else
                 {

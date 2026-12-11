@@ -2,9 +2,10 @@ export type RunningEventTotals = {
   goalTotal?: number;
   assist1Total?: number;
   assist2Total?: number;
+  penaltyTotal?: number;
 };
 
-type GoalStatEvent = {
+type GameStatEvent = {
   localId: string;
   eventType: string;
   teamId: string;
@@ -56,13 +57,14 @@ function increment(
 }
 
 export function buildRunningGameStats(
-  events: readonly GoalStatEvent[],
+  events: readonly GameStatEvent[],
 ): Record<string, RunningEventTotals> {
   const goalTotals = new Map<string, number>();
   const assistTotals = new Map<string, number>();
+  const penaltyTotals = new Map<string, number>();
   const runningTotals: Record<string, RunningEventTotals> = {};
 
-  const goals = events
+  const statEvents = events
     .map((event, sourceIndex) => ({
       event,
       sourceIndex,
@@ -70,7 +72,9 @@ export function buildRunningGameStats(
       time: parseTimeInPeriod(event.timeInPeriod),
       createdAt: Date.parse(event.createdAtIso),
     }))
-    .filter(({ event }) => event.eventType === "Goal")
+    .filter(({ event }) =>
+      event.eventType === "Goal" || event.eventType === "Penalty"
+    )
     .sort((a, b) => {
       const periodDiff = a.period - b.period;
       if (periodDiff !== 0) return periodDiff;
@@ -83,27 +87,36 @@ export function buildRunningGameStats(
       return b.sourceIndex - a.sourceIndex;
     });
 
-  for (const { event } of goals) {
-    runningTotals[event.localId] = {
-      goalTotal: increment(
-        goalTotals,
-        event.teamId,
-        event.playerId,
-        event.playerName,
-      ),
-      assist1Total: increment(
-        assistTotals,
-        event.teamId,
-        event.assist1Id,
-        event.assist1Name,
-      ),
-      assist2Total: increment(
-        assistTotals,
-        event.teamId,
-        event.assist2Id,
-        event.assist2Name,
-      ),
-    };
+  for (const { event } of statEvents) {
+    runningTotals[event.localId] = event.eventType === "Goal"
+      ? {
+          goalTotal: increment(
+            goalTotals,
+            event.teamId,
+            event.playerId,
+            event.playerName,
+          ),
+          assist1Total: increment(
+            assistTotals,
+            event.teamId,
+            event.assist1Id,
+            event.assist1Name,
+          ),
+          assist2Total: increment(
+            assistTotals,
+            event.teamId,
+            event.assist2Id,
+            event.assist2Name,
+          ),
+        }
+      : {
+          penaltyTotal: increment(
+            penaltyTotals,
+            event.teamId,
+            event.playerId,
+            event.playerName,
+          ),
+        };
   }
 
   return runningTotals;

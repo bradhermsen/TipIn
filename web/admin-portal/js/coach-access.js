@@ -79,11 +79,17 @@ const CoachAccessUi = {
           const signedAt = this.toUtcDate(lineup.signedAtUtc);
           const when = signedAt ? signedAt.toLocaleString() : "";
           detail = `Signed by ${this.escape(lineup.signedBy)} ${this.escape(when)}${lineup.signedVerified ? "" : " (tablet, unverified)"}
+            <button class="nf-btn nf-btn-primary" data-manage-roster="${side.teamId}" style="margin-left:8px">Manage Game Roster</button>
             <button class="nf-btn nf-btn-danger" data-unlock="${side.teamId}" style="margin-left:8px">Unlock</button>`;
         } else if (lineup.version > 0) {
-          detail = `Saved, not signed (${lineup.starterIds.length} starters)`;
+          detail = `Saved, not signed (${lineup.starterIds.length} starters)
+            <button class="nf-btn nf-btn-primary" data-manage-roster="${side.teamId}" style="margin-left:8px">Manage Game Roster</button>`;
         } else {
           detail = "No lineup yet";
+        }
+        if (lineup.lastAmendedAtUtc) {
+          const amendedAt = this.toUtcDate(lineup.lastAmendedAtUtc);
+          detail += `<div style="margin-top:4px">Administrator amended ${this.escape(amendedAt ? amendedAt.toLocaleString() : "")}: ${this.escape(lineup.lastAmendmentReason || "")}</div>`;
         }
       } catch (err) {
         detail = this.escape(err.message);
@@ -94,6 +100,83 @@ const CoachAccessUi = {
     body.querySelectorAll("[data-unlock]").forEach((btn) => {
       btn.onclick = () => this.unlock(btn.dataset.unlock);
     });
+    body.querySelectorAll("[data-manage-roster]").forEach((btn) => {
+      btn.onclick = () => this.openGameRoster(btn.dataset.manageRoster);
+    });
+  },
+
+  async openGameRoster(teamId) {
+    const body = document.getElementById("lineupBody");
+    const message = document.getElementById("lineupMessage");
+    body.textContent = "Loading game roster…";
+    message.textContent = "";
+    try {
+      const roster = await CoachAccessApi.getGameRoster(this.lineupGame.gameId, teamId);
+      this.renderGameRoster(roster);
+    } catch (err) {
+      body.innerHTML = `<button type="button" class="nf-btn nf-btn-secondary" id="lineupBack">Back to Lineups</button>
+        <p style="color:#b00020">${this.escape(err.message)}</p>`;
+      document.getElementById("lineupBack").onclick = () => this.refreshLineups();
+    }
+  },
+
+  renderGameRoster(roster) {
+    const body = document.getElementById("lineupBody");
+    const available = roster.players.filter((player) => !player.isParticipant);
+    const active = roster.players.filter((player) => player.isParticipant);
+    const playerRow = (player, selectable) => `<label style="display:grid;grid-template-columns:28px 55px 1fr;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #ddd">
+      <span>${selectable ? `<input type="checkbox" data-add-player="${this.escape(player.playerId)}">` : "✓"}</span>
+      <span>#${this.escape(player.jerseyNumber ?? "–")}</span>
+      <span>${this.escape(player.fullName)}${player.position ? ` (${this.escape(player.position)})` : ""}</span>
+    </label>`;
+    const amendedAt = roster.lastAmendedAtUtc ? this.toUtcDate(roster.lastAmendedAtUtc) : null;
+
+    body.innerHTML = `
+      <button type="button" class="nf-btn nf-btn-secondary" id="lineupBack">Back to Lineups</button>
+      <h3 style="margin:14px 0 4px">${this.escape(roster.teamDisplayName)}</h3>
+      <p>${roster.locked ? `Signed and locked by ${this.escape(roster.signedBy || "coach")}. Added players will not remove the lock.` : "Saved lineup is currently unlocked."}</p>
+      ${amendedAt ? `<p><strong>Last administrator amendment:</strong> ${this.escape(amendedAt.toLocaleString())}<br>${this.escape(roster.lastAmendmentReason || "")}</p>` : ""}
+      <h4>Players available to add</h4>
+      <div id="availableGamePlayers">${available.length ? available.map((player) => playerRow(player, true)).join("") : "<p>All team-roster players are already active for this game.</p>"}</div>
+      ${available.length ? `<label for="gameRosterReason" style="display:block;margin-top:12px"><strong>Reason for amendment</strong></label>
+        <textarea id="gameRosterReason" class="nf-input" rows="3" maxlength="500" placeholder="Required; recorded in the audit history" style="width:100%"></textarea>
+        <button type="button" class="nf-btn nf-btn-primary" id="addGamePlayers" style="margin-top:10px">Add Selected Players</button>` : ""}
+      <h4 style="margin-top:18px">Active game players (${active.length})</h4>
+      <div>${active.map((player) => playerRow(player, false)).join("") || "<p>No active game players.</p>"}</div>`;
+
+    document.getElementById("lineupBack").onclick = () => this.refreshLineups();
+    const addButton = document.getElementById("addGamePlayers");
+    if (addButton) {
+      addButton.onclick = () => this.addSelectedGamePlayers(roster.teamId, roster.version);
+    }
+  },
+
+  async addSelectedGamePlayers(teamId, expectedVersion) {
+    const playerIds = [...document.querySelectorAll("[data-add-player]:checked")]
+      .map((input) => input.dataset.addPlayer);
+    const reason = document.getElementById("gameRosterReason").value.trim();
+    if (!playerIds.length) {
+      this.setLineupMessage("Select at least one player to add.", true);
+      return;
+    }
+    if (!reason) {
+      this.setLineupMessage("A reason is required.", true);
+      return;
+    }
+
+    const button = document.getElementById("addGamePlayers");
+    button.disabled = true;
+    this.setLineupMessage("Adding players…");
+    try {
+      const result = await CoachAccessApi.addGameParticipants(
+        this.lineupGame.gameId, teamId, expectedVersion, playerIds, reason,
+      );
+      this.setLineupMessage(`${result.addedPlayerIds.length} player${result.addedPlayerIds.length === 1 ? "" : "s"} added. The Game Manager will be notified.`);
+      await this.openGameRoster(teamId);
+    } catch (err) {
+      button.disabled = false;
+      this.setLineupMessage(err.message, true);
+    }
   },
 
   async unlock(teamId) {

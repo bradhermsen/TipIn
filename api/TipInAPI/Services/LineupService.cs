@@ -25,7 +25,39 @@ namespace TipInAPI.Services
         public string? SignedBy { get; set; }
         public DateTime? SignedAtUtc { get; set; }
         public bool? SignedVerified { get; set; }
+        public DateTime? LastAmendedAtUtc { get; set; }
+        public string? LastAmendmentReason { get; set; }
     }
+
+    /// <summary>Payload for adding existing team-roster players to a game lineup.</summary>
+    public sealed record AddGameParticipantsRequest
+    {
+        public int ExpectedVersion { get; init; }
+        public List<Guid>? PlayerIds { get; init; }
+        public string? Reason { get; init; }
+    }
+
+    /// <summary>Represents one team-roster player and their game participation status.</summary>
+    public sealed record AdminGameRosterPlayer(
+        Guid PlayerId,
+        string FullName,
+        int? JerseyNumber,
+        string? Position,
+        bool IsGoalie,
+        bool IsParticipant);
+
+    /// <summary>Represents the administrator view of a team's game roster.</summary>
+    public sealed record AdminGameRosterState(
+        Guid GameId,
+        Guid TeamId,
+        string TeamDisplayName,
+        int Version,
+        bool Locked,
+        string? SignedBy,
+        DateTime? SignedAtUtc,
+        DateTime? LastAmendedAtUtc,
+        string? LastAmendmentReason,
+        IReadOnlyList<AdminGameRosterPlayer> Players);
 
     public sealed class SaveLineupRequest
     {
@@ -56,6 +88,8 @@ namespace TipInAPI.Services
         Task<CoachRosterResult> SaveAsync(Guid gameId, Guid teamId, LineupActor actor, SaveLineupRequest request);
         Task<CoachRosterResult> SignAsync(Guid gameId, Guid teamId, LineupActor actor, SignLineupRequest request);
         Task<CoachRosterResult> UnlockAsync(Guid gameId, Guid teamId, Guid actorUserId, string? reason);
+        Task<CoachRosterResult> GetAdminGameRosterAsync(Guid gameId, Guid teamId);
+        Task<CoachRosterResult> AddParticipantsAsync(Guid gameId, Guid teamId, Guid actorUserId, AddGameParticipantsRequest request);
         // Starters for each locked team in the game, keyed by team id
         Task<Dictionary<Guid, List<Guid>>> GetLockedStartersAsync(Guid gameId);
         Task<(Guid HomeTeamId, Guid AwayTeamId)?> GetGameTeamsAsync(Guid gameId);
@@ -145,6 +179,7 @@ namespace TipInAPI.Services
             public string? SignerName { get; set; }
             public bool IsVerified { get; set; }
             public DateTime CreatedAtUtc { get; set; }
+            public string? Reason { get; set; }
         }
 
         private sealed class RosterRow
@@ -185,12 +220,24 @@ namespace TipInAPI.Services
                 new { GameId = gameId, TeamId = teamId }, tx);
         }
 
-        private static async Task<EventRow?> LatestEventAsync(IDbConnection conn, IDbTransaction? tx, Guid gameId, Guid teamId)
+        private static async Task<EventRow?> LatestLockEventAsync(IDbConnection conn, IDbTransaction? tx, Guid gameId, Guid teamId)
         {
             return await conn.QueryFirstOrDefaultAsync<EventRow>(@"
-                SELECT TOP 1 EventType, LineupVersion, SignerName, IsVerified, CreatedAtUtc
+                SELECT TOP 1 EventType, LineupVersion, SignerName, IsVerified, CreatedAtUtc, Reason
                 FROM dbo.GameLineupEvents
                 WHERE GameId = @GameId AND TeamId = @TeamId
+                  AND EventType IN ('Sign', 'Unlock')
+                ORDER BY CreatedAtUtc DESC, EventId DESC;",
+                new { GameId = gameId, TeamId = teamId }, tx);
+        }
+
+        private static async Task<EventRow?> LatestAmendmentAsync(IDbConnection conn, IDbTransaction? tx, Guid gameId, Guid teamId)
+        {
+            return await conn.QueryFirstOrDefaultAsync<EventRow>(@"
+                SELECT TOP 1 EventType, LineupVersion, SignerName, IsVerified, CreatedAtUtc, Reason
+                FROM dbo.GameLineupEvents
+                WHERE GameId = @GameId AND TeamId = @TeamId
+                  AND EventType = 'AdminAdd'
                 ORDER BY CreatedAtUtc DESC, EventId DESC;",
                 new { GameId = gameId, TeamId = teamId }, tx);
         }
@@ -224,7 +271,13 @@ namespace TipInAPI.Services
             return null;
         }
 
-        private static LineupState BuildState(Guid gameId, Guid teamId, GameRow game, LineupRow? row, EventRow? last)
+        private static LineupState BuildState(
+            Guid gameId,
+            Guid teamId,
+            GameRow game,
+            LineupRow? row,
+            EventRow? lockEvent,
+            EventRow? amendment = null)
         {
             var state = new LineupState
             {
@@ -233,13 +286,15 @@ namespace TipInAPI.Services
                 Version = row?.Version ?? 0,
                 ParticipantIds = ParseIds(row?.ParticipantIdsJson),
                 StarterIds = ParseIds(row?.StarterIdsJson),
+                LastAmendedAtUtc = amendment?.CreatedAtUtc,
+                LastAmendmentReason = amendment?.Reason,
             };
-            if (last != null && last.EventType == "Sign")
+            if (lockEvent != null && lockEvent.EventType == "Sign")
             {
                 state.Locked = true;
-                state.SignedBy = last.SignerName;
-                state.SignedAtUtc = last.CreatedAtUtc;
-                state.SignedVerified = last.IsVerified;
+                state.SignedBy = lockEvent.SignerName;
+                state.SignedAtUtc = lockEvent.CreatedAtUtc;
+                state.SignedVerified = lockEvent.IsVerified;
             }
             return state;
         }
@@ -254,8 +309,9 @@ namespace TipInAPI.Services
             var row = await conn.QueryFirstOrDefaultAsync<LineupRow>(
                 "SELECT ParticipantIdsJson, StarterIdsJson, Version FROM dbo.GameLineups WHERE GameId = @GameId AND TeamId = @TeamId;",
                 new { GameId = gameId, TeamId = teamId });
-            var last = await LatestEventAsync(conn, null, gameId, teamId);
-            return CoachRosterResult.Ok(BuildState(gameId, teamId, game, row, last));
+            var lockEvent = await LatestLockEventAsync(conn, null, gameId, teamId);
+            var amendment = await LatestAmendmentAsync(conn, null, gameId, teamId);
+            return CoachRosterResult.Ok(BuildState(gameId, teamId, game, row, lockEvent, amendment));
         }
 
         public async Task<CoachRosterResult> SaveAsync(Guid gameId, Guid teamId, LineupActor actor, SaveLineupRequest request)
@@ -276,7 +332,7 @@ namespace TipInAPI.Services
             var current = await conn.QueryFirstOrDefaultAsync<LineupRow>(
                 "SELECT ParticipantIdsJson, StarterIdsJson, Version FROM dbo.GameLineups WITH (UPDLOCK, HOLDLOCK) WHERE GameId = @GameId AND TeamId = @TeamId;",
                 new { GameId = gameId, TeamId = teamId }, tx);
-            var last = await LatestEventAsync(conn, tx, gameId, teamId);
+            var last = await LatestLockEventAsync(conn, tx, gameId, teamId);
 
             if (last?.EventType == "Sign")
                 return CoachRosterResult.Warning("The lineup is signed and locked.", new { code = "LINEUP_LOCKED" });
@@ -357,7 +413,7 @@ namespace TipInAPI.Services
                 new { GameId = gameId, TeamId = teamId }, tx);
             if (current == null) return CoachRosterResult.Invalid("Save a lineup before signing.");
 
-            var last = await LatestEventAsync(conn, tx, gameId, teamId);
+            var last = await LatestLockEventAsync(conn, tx, gameId, teamId);
             if (last?.EventType == "Sign")
                 return CoachRosterResult.Warning("The lineup is already signed.", new { code = "LINEUP_LOCKED" });
 
@@ -411,7 +467,7 @@ namespace TipInAPI.Services
             var current = await conn.QueryFirstOrDefaultAsync<LineupRow>(
                 "SELECT ParticipantIdsJson, StarterIdsJson, Version FROM dbo.GameLineups WITH (UPDLOCK, HOLDLOCK) WHERE GameId = @GameId AND TeamId = @TeamId;",
                 new { GameId = gameId, TeamId = teamId }, tx);
-            var last = await LatestEventAsync(conn, tx, gameId, teamId);
+            var last = await LatestLockEventAsync(conn, tx, gameId, teamId);
             if (current == null || last?.EventType != "Sign")
                 return CoachRosterResult.Invalid("The lineup is not locked.");
 
@@ -422,6 +478,154 @@ namespace TipInAPI.Services
             tx.Commit();
 
             return CoachRosterResult.Ok(new { locked = false, version = current.Version });
+        }
+
+        public async Task<CoachRosterResult> GetAdminGameRosterAsync(Guid gameId, Guid teamId)
+        {
+            using var conn = _db.CreateConnection();
+            var game = await LoadGameAsync(conn, null, gameId, teamId);
+            if (game == null) return CoachRosterResult.NotFound("Game or team not found.");
+            if (!game.IsTipInManaged) return CoachRosterResult.Forbidden("Lineups are only available for TipIn-managed games.");
+
+            var current = await conn.QueryFirstOrDefaultAsync<LineupRow>(
+                "SELECT ParticipantIdsJson, StarterIdsJson, Version FROM dbo.GameLineups WHERE GameId = @GameId AND TeamId = @TeamId;",
+                new { GameId = gameId, TeamId = teamId });
+            if (current == null) return CoachRosterResult.Invalid("The team does not have a saved game lineup.");
+
+            var lockEvent = await LatestLockEventAsync(conn, null, gameId, teamId);
+            var amendment = await LatestAmendmentAsync(conn, null, gameId, teamId);
+            var state = BuildState(gameId, teamId, game, current, lockEvent, amendment);
+            var participantIds = state.ParticipantIds.ToHashSet();
+            var players = (await LoadRosterAsync(conn, null, teamId))
+                .OrderBy(player => player.JerseyNumber ?? int.MaxValue)
+                .ThenBy(player => player.LastName)
+                .ThenBy(player => player.FirstName)
+                .Select(player => new AdminGameRosterPlayer(
+                    player.PlayerId,
+                    $"{player.FirstName} {player.LastName}".Trim(),
+                    player.JerseyNumber,
+                    player.Position,
+                    player.IsGoalie,
+                    participantIds.Contains(player.PlayerId)))
+                .ToList();
+
+            return CoachRosterResult.Ok(new AdminGameRosterState(
+                gameId,
+                teamId,
+                game.TeamDisplayName,
+                state.Version,
+                state.Locked,
+                state.SignedBy,
+                state.SignedAtUtc,
+                state.LastAmendedAtUtc,
+                state.LastAmendmentReason,
+                players));
+        }
+
+        public async Task<CoachRosterResult> AddParticipantsAsync(
+            Guid gameId,
+            Guid teamId,
+            Guid actorUserId,
+            AddGameParticipantsRequest request)
+        {
+            var reason = request.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason)) return CoachRosterResult.Invalid("A reason is required.");
+            if (reason.Length > 500) return CoachRosterResult.Invalid("Reason is too long.");
+
+            var requestedIds = request.PlayerIds?.Distinct().ToList() ?? new List<Guid>();
+            if (requestedIds.Count == 0) return CoachRosterResult.Invalid("Select at least one player to add.");
+
+            using var conn = _db.CreateConnection();
+            using var tx = conn.BeginTransaction(IsolationLevel.Serializable);
+
+            var game = await LoadGameAsync(conn, tx, gameId, teamId);
+            if (game == null) return CoachRosterResult.NotFound("Game or team not found.");
+            if (!game.IsTipInManaged) return CoachRosterResult.Forbidden("Lineups are only available for TipIn-managed games.");
+            if (new[] { "final", "completed", "closed", "cancelled", "canceled", "postponed" }
+                .Contains((game.Status ?? "").Trim().ToLowerInvariant()))
+                return CoachRosterResult.Invalid("Players cannot be added after the game is closed.");
+
+            var current = await conn.QueryFirstOrDefaultAsync<LineupRow>(
+                "SELECT ParticipantIdsJson, StarterIdsJson, Version FROM dbo.GameLineups WITH (UPDLOCK, HOLDLOCK) WHERE GameId = @GameId AND TeamId = @TeamId;",
+                new { GameId = gameId, TeamId = teamId }, tx);
+            if (current == null) return CoachRosterResult.Invalid("The team does not have a saved game lineup.");
+            var lockEvent = await LatestLockEventAsync(conn, tx, gameId, teamId);
+            if (request.ExpectedVersion != current.Version)
+            {
+                var amendment = await LatestAmendmentAsync(conn, tx, gameId, teamId);
+                return CoachRosterResult.Warning(
+                    "The game roster was changed by someone else.",
+                    new { code = "STALE_VERSION", currentVersion = current.Version, current = BuildState(gameId, teamId, game, current, lockEvent, amendment) });
+            }
+
+            var roster = await LoadRosterAsync(conn, tx, teamId);
+            var rosterById = roster.ToDictionary(player => player.PlayerId);
+            if (requestedIds.Any(playerId => !rosterById.ContainsKey(playerId)))
+                return CoachRosterResult.Invalid("Every added player must be on the team's active roster.");
+
+            var participants = ParseIds(current.ParticipantIdsJson);
+            var existing = participants.ToHashSet();
+            var addedIds = requestedIds.Where(existing.Add).ToList();
+            if (addedIds.Count == 0) return CoachRosterResult.Invalid("The selected players are already active for this game.");
+            participants.AddRange(addedIds);
+
+            var newVersion = current.Version + 1;
+            await conn.ExecuteAsync(@"
+                UPDATE dbo.GameLineups
+                SET ParticipantIdsJson = @Participants,
+                    Version = @Version,
+                    UpdatedAtUtc = SYSUTCDATETIME(),
+                    UpdatedByUserId = @UserId,
+                    UpdatedBy = 'admin:game-roster'
+                WHERE GameId = @GameId AND TeamId = @TeamId;",
+                new
+                {
+                    GameId = gameId,
+                    TeamId = teamId,
+                    Participants = JsonSerializer.Serialize(participants),
+                    Version = newVersion,
+                    UserId = actorUserId,
+                }, tx);
+
+            var snapshot = JsonSerializer.Serialize(new
+            {
+                addedPlayerIds = addedIds,
+                players = addedIds.Select(playerId =>
+                {
+                    var player = rosterById[playerId];
+                    return new
+                    {
+                        playerId,
+                        player.FirstName,
+                        player.LastName,
+                        player.JerseyNumber,
+                        player.Position,
+                    };
+                }),
+            });
+            await conn.ExecuteAsync(@"
+                INSERT INTO dbo.GameLineupEvents
+                    (EventId, GameId, TeamId, EventType, LineupVersion, ActorUserId, Reason, IsVerified, SnapshotJson)
+                VALUES
+                    (@EventId, @GameId, @TeamId, 'AdminAdd', @Version, @UserId, @Reason, 1, @Snapshot);",
+                new
+                {
+                    EventId = Guid.NewGuid(),
+                    GameId = gameId,
+                    TeamId = teamId,
+                    Version = newVersion,
+                    UserId = actorUserId,
+                    Reason = reason,
+                    Snapshot = snapshot,
+                }, tx);
+            tx.Commit();
+
+            return CoachRosterResult.Ok(new
+            {
+                version = newVersion,
+                addedPlayerIds = addedIds,
+                locked = lockEvent?.EventType == "Sign",
+            });
         }
 
         public async Task<Dictionary<Guid, List<Guid>>> GetLockedStartersAsync(Guid gameId)
@@ -437,6 +641,7 @@ namespace TipInAPI.Services
                     SELECT TOP 1 e.EventType
                     FROM dbo.GameLineupEvents e
                     WHERE e.GameId = l.GameId AND e.TeamId = l.TeamId
+                      AND e.EventType IN ('Sign', 'Unlock')
                     ORDER BY e.CreatedAtUtc DESC, e.EventId DESC
                 ) latest
                 WHERE l.GameId = @GameId AND latest.EventType = 'Sign'
@@ -455,6 +660,7 @@ namespace TipInAPI.Services
                        ol.Name AS OpponentLevelName, opp.TeamType AS OpponentTeamType,
                        CASE WHEN (SELECT TOP 1 e.EventType FROM dbo.GameLineupEvents e
                                   WHERE e.GameId = g.GameId AND e.TeamId = @TeamId
+                                    AND e.EventType IN ('Sign', 'Unlock')
                                   ORDER BY e.CreatedAtUtc DESC, e.EventId DESC) = 'Sign' THEN 1 ELSE 0 END AS Locked
                 FROM dbo.Games g
                 INNER JOIN dbo.Teams t ON t.Id=@TeamId

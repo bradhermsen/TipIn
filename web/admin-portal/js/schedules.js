@@ -1167,6 +1167,9 @@ function renderGamesGrouped(list) {
               const canDownloadFinalPdf =
                 statusNormalized === "final" ||
                 statusNormalized === "completed";
+              const canEditFinalStats =
+                canDownloadFinalPdf &&
+                Auth.hasRole(window.ROLES.SuperAdmin);
               const homeTeam = allTeams.find((t) => t.teamId === g.homeTeamId);
               const awayTeam = allTeams.find((t) => t.teamId === g.awayTeamId);
               const homeLabel = homeTeam ? teamLabel(homeTeam) : g.homeTeamName;
@@ -1194,6 +1197,15 @@ function renderGamesGrouped(list) {
                   </div>
 
                   <div class="schedule-game-actions">
+                    ${
+                      canEditFinalStats
+                        ? `
+                    <button class="nf-btn-icon stat-correction" data-id="${g.gameId}" title="Edit Final Stats">
+                      <i class="fa fa-chart-line"></i>
+                    </button>
+                    `
+                        : ""
+                    }
                     ${
                       canDownloadFinalPdf
                         ? `
@@ -1251,6 +1263,10 @@ function renderGamesGrouped(list) {
 }
 
 function wireGameRowButtons() {
+  document.querySelectorAll(".nf-btn-icon.stat-correction").forEach((btn) => {
+    btn.onclick = () => window.StatCorrectionsUi.open(btn.dataset.id);
+  });
+
   document.querySelectorAll(".nf-btn-icon.pdf").forEach((btn) => {
     btn.onclick = () => downloadFinalPdf(btn.dataset.id);
   });

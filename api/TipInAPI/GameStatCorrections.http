@@ -1,0 +1,28 @@
+@baseUrl = http://localhost:7071/api
+@token = replace-with-superadmin-token
+@gameId = 00000000-0000-0000-0000-000000000000
+@correctionId = 00000000-0000-0000-0000-000000000000
+
+### Load the finalized-game stat correction editor
+GET {{baseUrl}}/games/{{gameId}}/stat-correction
+Authorization: Bearer {{token}}
+
+### Save a finalized-game stat correction
+POST {{baseUrl}}/games/{{gameId}}/stat-corrections
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "expectedRevision": 0,
+  "reason": "Official scorer confirmed the corrected goal attribution.",
+  "recipients": ["coach@example.com"],
+  "goals": [],
+  "penalties": [],
+  "homeShots": { "p1": 0, "p2": 0, "p3": 0, "ot": 0 },
+  "awayShots": { "p1": 0, "p2": 0, "p3": 0, "ot": 0 },
+  "goalies": []
+}
+
+### Retry a failed corrected-scoresheet email
+POST {{baseUrl}}/games/{{gameId}}/stat-corrections/{{correctionId}}/retry-email
+Authorization: Bearer {{token}}

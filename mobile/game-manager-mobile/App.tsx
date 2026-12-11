@@ -48,6 +48,7 @@ type Stage =
   | "coachSignature"
   | "officialsVerify"
   | "gameDashboard"
+  | "finalizeGame"
   | "gameSummary"
   | "sendScoresheet";
 
@@ -144,6 +145,8 @@ type RosterPlayer = {
   isGoalie: boolean;
   isActive: boolean;
 };
+
+type LineupVersionState = Record<string, { version: number; locked: boolean }>;
 
 type TeamCoach = {
   roleName: string;
@@ -414,11 +417,25 @@ type GameFeedEvent = {
   goalieChangeKind?: "change" | "pulled" | "returned";
   timeoutDurationSeconds?: number;
   coincidental?: boolean;
+  washedOutByGoal?: boolean;
+  goalPenaltyDisposition?: "NoTimeServedDueToGoal" | "ServedNormally";
+  relatedGoalClientEventId?: string;
   linkedGroupId?: string;
   period: number;
   timeInPeriod: string;
   strength: GoalStrength;
   createdAtIso: string;
+};
+
+type GoalPenaltyDecisionModalState = {
+  source: "goal" | "penalty";
+  goalTeamName: string;
+  goalTimeInPeriod: string;
+  penaltyTeamName: string;
+  penaltyPlayerName: string;
+  penaltyInfraction: string;
+  penaltyTimeInPeriod: string;
+  timeDifferenceSeconds: number;
 };
 
 type ActivePenalty = {
@@ -444,6 +461,16 @@ type ActivePenalty = {
   startedAtIso: string;
   period: number;
   timeInPeriod: string;
+};
+
+type EventTimeContext = {
+  period: number;
+  clockRemaining: string;
+  timeInPeriod: string;
+};
+
+type StoppageEntryGrace = EventTimeContext & {
+  expiresAtMs: number;
 };
 
 type PlayerStatLine = {
@@ -553,6 +580,7 @@ const SHOT_OFFLINE_QUEUE_KEY = "TipIn.shotOfflineQueue";
 const PENALTY_OFFLINE_QUEUE_KEY = "TipIn.penaltyOfflineQueue";
 const GOALIE_OFFLINE_QUEUE_KEY = "TipIn.goalieOfflineQueue";
 const FINALIZE_OFFLINE_QUEUE_KEY = "TipIn.finalizeOfflineQueue";
+const GOAL_PENALTY_MATCH_BUFFER_SECONDS = 5;
 const ACTIVE_GAME_SNAPSHOT_KEY = "TipIn.activeGameSnapshot";
 const ACTIVE_GAME_RESUME_KEY = "TipIn.activeGameResume";
 const ACTIVE_GAME_MARKER_KEY = "TipIn.activeGameMarker";
@@ -739,8 +767,8 @@ const PENALTY_RULES: Record<PenaltyType, PenaltyRule> = {
     durationMinutes: 5,
     affectsManpower: true,
     suspensionBehavior: "possible",
-    requiresRefereeNotes: true,
-    reviewRequired: true,
+    requiresRefereeNotes: false,
+    reviewRequired: false,
     goalExpiration: "none",
   },
   Misconduct: {
@@ -1285,13 +1313,24 @@ function buildEventPreview(
     if (details.length === 1) details.push({ label: "Assists", value: "Unassisted" });
     if (event.strength) details.push({ label: "Strength", value: event.strength });
   } else {
-    details.push({ label: "Player", value: playerLabel(event.playerId, event.playerName) });
+    const penaltySuffix = runningTotals?.penaltyTotal
+      ? ` — ${formatOrdinal(runningTotals.penaltyTotal)} penalty of the game`
+      : "";
+    details.push({
+      label: "Player",
+      value: `${playerLabel(event.playerId, event.playerName)}${penaltySuffix}`,
+    });
     details.push({ label: "Infraction", value: event.infraction || "Not recorded" });
     details.push({
       label: "Duration",
       value: event.durationMinutes != null ? `${event.durationMinutes} minutes` : "Not recorded",
     });
     if (event.penaltyType) details.push({ label: "Penalty type", value: event.penaltyType });
+    if (event.washedOutByGoal) {
+      details.push({ label: "Penalty clock", value: "No time served - opposing goal at same stoppage" });
+    } else if (event.goalPenaltyDisposition === "ServedNormally") {
+      details.push({ label: "Penalty clock", value: "Full penalty served - confirmed after goal" });
+    }
   }
 
   return {
@@ -1299,6 +1338,95 @@ function buildEventPreview(
     time: `${event.period >= 4 ? "Overtime" : `Period ${event.period}`} - ${event.timeInPeriod}`,
     details,
   };
+}
+
+function buildEventTimeContext(
+  period: number,
+  clockRemaining: string,
+  periodLength: string,
+): EventTimeContext {
+  return {
+    period,
+    clockRemaining,
+    timeInPeriod: computeElapsedTime(
+      getPeriodLengthMinutes(periodLength),
+      clockRemaining,
+    ),
+  };
+}
+
+function selectEventTimeContext(
+  current: EventTimeContext,
+  grace: StoppageEntryGrace | null,
+  nowMs: number,
+): EventTimeContext {
+  if (!grace || grace.expiresAtMs <= nowMs || grace.period !== current.period) {
+    return current;
+  }
+  return {
+    period: grace.period,
+    clockRemaining: grace.clockRemaining,
+    timeInPeriod: grace.timeInPeriod,
+  };
+}
+
+function isGoalWashoutEligiblePenalty(penaltyType?: string, linkedGroupId?: string) {
+  if (linkedGroupId) return false;
+  const normalized = normalizePenaltyType(penaltyType);
+  return normalized === "Minor" || normalized === "Bench Minor";
+}
+
+function eventTimeDifferenceSeconds(first: string, second: string) {
+  const firstSeconds = parseClockToSeconds(first);
+  const secondSeconds = parseClockToSeconds(second);
+  return Math.abs(firstSeconds - secondSeconds);
+}
+
+function findPotentialOpposingGoalForPenalty(
+  events: readonly GameFeedEvent[],
+  penalizedTeamId: string,
+  period: number,
+  timeInPeriod: string,
+) {
+  return events
+    .filter(
+      (event) =>
+        event.eventType === "Goal" &&
+        event.teamId !== penalizedTeamId &&
+        event.period === period &&
+        eventTimeDifferenceSeconds(event.timeInPeriod, timeInPeriod) <=
+          GOAL_PENALTY_MATCH_BUFFER_SECONDS,
+    )
+    .sort(
+      (left, right) =>
+        eventTimeDifferenceSeconds(left.timeInPeriod, timeInPeriod) -
+        eventTimeDifferenceSeconds(right.timeInPeriod, timeInPeriod),
+    )[0];
+}
+
+function findPotentialOpposingPenaltyForGoal(
+  events: readonly GameFeedEvent[],
+  scoringTeamId: string,
+  period: number,
+  timeInPeriod: string,
+) {
+  return events
+    .filter(
+      (event) =>
+        event.eventType === "Penalty" &&
+        event.teamId !== scoringTeamId &&
+        event.period === period &&
+        !event.coincidental &&
+        !event.goalPenaltyDisposition &&
+        isGoalWashoutEligiblePenalty(event.penaltyType, event.linkedGroupId) &&
+        eventTimeDifferenceSeconds(event.timeInPeriod, timeInPeriod) <=
+          GOAL_PENALTY_MATCH_BUFFER_SECONDS,
+    )
+    .sort(
+      (left, right) =>
+        eventTimeDifferenceSeconds(left.timeInPeriod, timeInPeriod) -
+        eventTimeDifferenceSeconds(right.timeInPeriod, timeInPeriod),
+    )[0];
 }
 
 function normalizePenaltyType(value?: string | null): PenaltyType {
@@ -1558,6 +1686,15 @@ function sortRosterPlayersForPicker(players: RosterPlayer[]) {
       sensitivity: "base",
     });
   });
+}
+
+function findChangedLineupTeamIds(
+  current: LineupVersionState,
+  latest: LineupVersionState,
+) {
+  return Object.entries(latest)
+    .filter(([teamId, lineup]) => lineup.version > (current[teamId]?.version ?? 0))
+    .map(([teamId]) => teamId);
 }
 
 function transitionShotTotals(
@@ -1973,8 +2110,10 @@ export default function App() {
     Record<string, string>
   >({});
   const [lineupByTeam, setLineupByTeam] = useState<
-    Record<string, { version: number; locked: boolean }>
+    LineupVersionState
   >({});
+  const [rosterUpdateTeamIds, setRosterUpdateTeamIds] = useState<string[]>([]);
+  const [isApplyingRosterUpdate, setIsApplyingRosterUpdate] = useState(false);
   const [signatureContext, setSignatureContext] =
     useState<SignatureContext | null>(null);
   const [signatureNameInput, setSignatureNameInput] = useState("");
@@ -2014,10 +2153,12 @@ export default function App() {
   const [goalModalError, setGoalModalError] = useState("");
   const [eventFeed, setEventFeed] = useState<GameFeedEvent[]>([]);
   const [eventTypeFilters, setEventTypeFilters] = useState({
-    Shot: true,
+    Shot: false,
     Goal: true,
     Penalty: true,
   });
+  const [stoppageEntryGrace, setStoppageEntryGrace] =
+    useState<StoppageEntryGrace | null>(null);
   const [playerStatsById, setPlayerStatsById] = useState<
     Record<string, PlayerStatLine>
   >({});
@@ -2031,6 +2172,8 @@ export default function App() {
   const [resumeClockAfterPenaltyModal, setResumeClockAfterPenaltyModal] =
     useState(false);
   const [penaltyModalError, setPenaltyModalError] = useState("");
+  const [goalPenaltyDecisionModal, setGoalPenaltyDecisionModal] =
+    useState<GoalPenaltyDecisionModalState | null>(null);
   const [showClockModal, setShowClockModal] = useState(false);
   const [clockModalMinutes, setClockModalMinutes] = useState(0);
   const [clockModalSeconds, setClockModalSeconds] = useState(0);
@@ -2115,7 +2258,8 @@ export default function App() {
   const gameMode = resolveGameMode(session?.gameMode, scoreboardGatewaySettings.enabled);
   const isBasicMode = gameMode === "basic";
   const isGameModeLocked = Boolean(session?.gameModeLocked || gameStartedAtIso ||
-    stage === "gameDashboard" || stage === "gameSummary" || stage === "sendScoresheet" ||
+    stage === "gameDashboard" || stage === "finalizeGame" ||
+    stage === "gameSummary" || stage === "sendScoresheet" ||
     /^(in progress|final|completed|closed)$/i.test(nextGame?.status?.trim() || ""));
   const gameModeRef = useRef<GameMode>(gameMode);
   gameModeRef.current = gameMode;
@@ -2131,6 +2275,8 @@ export default function App() {
   const rosterScrollViewRef = useRef<ScrollView | null>(null);
   const rosterScrollOffsetRef = useRef(0);
   const syncInFlightRef = useRef(false);
+  const rosterUpdateCheckInFlightRef = useRef(false);
+  const lastStoppageEventTimeRef = useRef<EventTimeContext | null>(null);
   const scoreboardSocketRef = useRef<WebSocket | null>(null);
   const scoreboardReconnectTimerRef = useRef<ReturnType<
     typeof setTimeout
@@ -2273,11 +2419,17 @@ export default function App() {
   );
   const isEventEditModalOpen = Boolean(eventEditModal?.visible);
   const isPenaltyAdjustModalOpen = Boolean(penaltyAdjustModal?.visible);
+  const isGoalPenaltyDecisionModalOpen = Boolean(goalPenaltyDecisionModal);
   const isRunningTimeActive =
     session?.period === 3 &&
     Math.abs((session?.homeScore ?? 0) - (session?.awayScore ?? 0)) >= 5;
+  const isStoppageEntryGraceActive =
+    Boolean(stoppageEntryGrace) &&
+    (stoppageEntryGrace?.expiresAtMs ?? 0) > Date.now() &&
+    stoppageEntryGrace?.period === session?.period;
   const isEventEntryLockedByClock = periodController.state !== "IN_PROGRESS" ||
-    (!isBasicMode && isClockRunning && !isRunningTimeActive);
+    (!isBasicMode && isClockRunning && !isRunningTimeActive &&
+      !isStoppageEntryGraceActive);
   const isRunningTimeEventModalOpen =
     isGoalModalOpen || isPenaltyModalOpen || isTimeoutModalOpen;
   const isAnyModalOpen =
@@ -2289,6 +2441,7 @@ export default function App() {
     isEventDeleteConfirmModalOpen ||
     isEventEditModalOpen ||
     isPenaltyAdjustModalOpen ||
+    isGoalPenaltyDecisionModalOpen ||
     showScoreboardSettingsModal ||
     showPeriodOverVerify ||
     showResumeVerify ||
@@ -2438,6 +2591,32 @@ export default function App() {
     periodController.state,
   ]);
 
+  useEffect(() => {
+    if (
+      stage !== "gameDashboard" ||
+      !session ||
+      !nextGame?.gameId ||
+      gameHasEnded ||
+      !isRosterStatusLoaded
+    ) {
+      setRosterUpdateTeamIds([]);
+      return;
+    }
+
+    void checkForRosterUpdates();
+    const timer = setInterval(() => void checkForRosterUpdates(), 30000);
+    return () => clearInterval(timer);
+  }, [
+    stage,
+    session?.code,
+    nextGame?.gameId,
+    homeTeamId,
+    awayTeamId,
+    lineupByTeam,
+    gameHasEnded,
+    isRosterStatusLoaded,
+  ]);
+
   const scoreboardConnectionBadgeText = useMemo(() => {
     if (isBasicMode) return "Basic Mode";
     if (gameMode === "clock") return "Tablet Clock";
@@ -2491,6 +2670,17 @@ export default function App() {
   useEffect(() => {
     scoreboardClockSyncActiveRef.current = isScoreboardClockSyncActive;
   }, [isScoreboardClockSyncActive]);
+
+  useEffect(() => {
+    if (!stoppageEntryGrace) return;
+    const remainingMs = stoppageEntryGrace.expiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      setStoppageEntryGrace(null);
+      return;
+    }
+    const timer = setTimeout(() => setStoppageEntryGrace(null), remainingMs);
+    return () => clearTimeout(timer);
+  }, [stoppageEntryGrace]);
 
   useEffect(() => {
     stageRef.current = stage;
@@ -3010,6 +3200,30 @@ export default function App() {
     [customEmails],
   );
 
+  const selectedRecipientCounts = useMemo(
+    () => ({
+      coaches: coachEmailRecipients.filter((recipient) =>
+        Boolean(sendRecipientSelection[recipient.key]),
+      ).length,
+      officials: officialEmailRecipients.filter((recipient) =>
+        Boolean(sendRecipientSelection[recipient.key]),
+      ).length,
+      media: mediaOutletRecipients.filter((recipient) =>
+        Boolean(sendRecipientSelection[recipient.key]),
+      ).length,
+      additional: customEmailRecipients.filter((recipient) =>
+        Boolean(sendRecipientSelection[recipient.key]),
+      ).length,
+    }),
+    [
+      coachEmailRecipients,
+      officialEmailRecipients,
+      mediaOutletRecipients,
+      customEmailRecipients,
+      sendRecipientSelection,
+    ],
+  );
+
   function disconnectScoreboardSocket() {
     const socket = scoreboardSocketRef.current;
     if (!socket) return;
@@ -3154,12 +3368,20 @@ export default function App() {
     }
 
     if (payloadClockRunning === true) {
+      if (!clockRunningRef.current) {
+        startStoppageEntryGrace();
+      }
+      clockRunningRef.current = true;
       gameClockControlsRef.current.resume();
       setIsClockRunning(true);
       return;
     }
 
     if (payloadClockRunning === false) {
+      if (clockRunningRef.current) {
+        rememberStoppageEventTime(sessionPeriodRef.current, nextClock);
+      }
+      clockRunningRef.current = false;
       gameClockControlsRef.current.pause();
       setIsClockRunning(false);
     }
@@ -3707,6 +3929,7 @@ export default function App() {
   useEffect(() => {
     const allowBackgroundSync =
       stage === "gameDashboard" ||
+      stage === "finalizeGame" ||
       stage === "gameSummary" ||
       stage === "sendScoresheet";
     if (!allowBackgroundSync) return;
@@ -3802,9 +4025,6 @@ export default function App() {
       return;
     }
 
-    if (gameHasEnded || stage === "gameSummary") {
-      void clearActiveGameSnapshot();
-    }
   }, [
     stage,
     gameHasEnded,
@@ -4100,6 +4320,24 @@ export default function App() {
     };
   }
 
+  function rememberStoppageEventTime(period: number, clockRemaining: string) {
+    lastStoppageEventTimeRef.current = buildEventTimeContext(
+      period,
+      clockRemaining,
+      sessionRef.current?.periodLength ?? "17",
+    );
+    setStoppageEntryGrace(null);
+  }
+
+  function startStoppageEntryGrace() {
+    const stoppage = lastStoppageEventTimeRef.current;
+    if (!stoppage || stoppage.period !== sessionPeriodRef.current) return;
+    setStoppageEntryGrace({
+      ...stoppage,
+      expiresAtMs: Date.now() + 10000,
+    });
+  }
+
   function expireMinorOnPowerPlayGoal(scoringTeamId: string) {
     const defendingTeamId =
       scoringTeamId === homeTeamId ? awayTeamId : homeTeamId;
@@ -4150,6 +4388,45 @@ export default function App() {
       updated.splice(oldest.index, 1);
       return updated;
     });
+  }
+
+  async function applyGoalPenaltyDecisionToExistingPenalty(
+    penaltyEvent: GameFeedEvent,
+    goalEvent: GameFeedEvent,
+    noTimeServed: boolean,
+  ) {
+    const updatedPenalty: GameFeedEvent = {
+      ...penaltyEvent,
+      washedOutByGoal: noTimeServed,
+      goalPenaltyDisposition: noTimeServed
+        ? "NoTimeServedDueToGoal"
+        : "ServedNormally",
+      relatedGoalClientEventId: goalEvent.localId,
+    };
+
+    try {
+      await updateEventInBackend(updatedPenalty);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setGoalModalError(message);
+      trace("goal-penalty.decision.sync.failed", {
+        penaltyId: penaltyEvent.localId,
+        message,
+      });
+      return false;
+    }
+
+    setEventFeed((prev) =>
+      prev.map((event) =>
+        event.localId === penaltyEvent.localId ? updatedPenalty : event,
+      ),
+    );
+    if (noTimeServed) {
+      setActivePenalties((prev) =>
+        prev.filter((candidate) => candidate.id !== penaltyEvent.localId),
+      );
+    }
+    return true;
   }
 
   function getDefaultGoalType(scoringTeamId: string): GoalStrength {
@@ -4707,6 +4984,8 @@ export default function App() {
       SuspensionBehavior: event.suspensionBehavior ?? null,
       RequiresRefereeNotes: event.requiresRefereeNotes ?? false,
       ReviewRequired: event.reviewRequired ?? false,
+      GoalPenaltyDisposition: event.goalPenaltyDisposition ?? null,
+      RelatedGoalClientEventId: event.relatedGoalClientEventId ?? null,
       Period: event.period,
       TimeInPeriod: event.timeInPeriod,
       ClientEventId: event.localId,
@@ -4819,6 +5098,8 @@ export default function App() {
           suspensionBehavior: event.suspensionBehavior ?? null,
           requiresRefereeNotes: event.requiresRefereeNotes ?? false,
           reviewRequired: event.reviewRequired ?? false,
+          goalPenaltyDisposition: event.goalPenaltyDisposition ?? null,
+          relatedGoalClientEventId: event.relatedGoalClientEventId ?? null,
         }),
       },
     );
@@ -4924,8 +5205,14 @@ export default function App() {
     if (!session || !canControlGame(session.role)) return;
     const teamName =
       teamId === homeTeamId ? session.homeTeam : session.awayTeam;
-    const periodLengthMinutes = getPeriodLengthMinutes(session.periodLength);
-    const elapsed = computeElapsedTime(periodLengthMinutes, session.clock);
+    const currentTime = buildEventTimeContext(
+      session.period,
+      session.clock,
+      session.periodLength,
+    );
+    const eventTime = isClockRunning
+      ? selectEventTimeContext(currentTime, stoppageEntryGrace, Date.now())
+      : currentTime;
 
     setResumeClockAfterGoalModal(false);
 
@@ -4933,9 +5220,9 @@ export default function App() {
       visible: true,
       scoringTeamId: teamId,
       scoringTeamName: teamName,
-      period: session.period,
-      clockRemaining: isBasicMode ? "" : session.clock,
-      timeInPeriod: isBasicMode ? "" : elapsed,
+      period: isBasicMode ? session.period : eventTime.period,
+      clockRemaining: isBasicMode ? "" : eventTime.clockRemaining,
+      timeInPeriod: isBasicMode ? "" : eventTime.timeInPeriod,
       strength: isBasicMode ? "Even Strength" : getDefaultGoalType(teamId),
       scorerId: "",
       assist1Id: "",
@@ -4949,7 +5236,7 @@ export default function App() {
     setResumeClockAfterGoalModal(false);
   }
 
-  async function saveGoalEvent() {
+  async function saveGoalEvent(goalPenaltyNoTimeServed?: boolean) {
     if (!session || !goalModal || !nextGame?.gameId) return;
     const usesEditableEventTime = isBasicMode || isPeriodEndPending;
     const elapsed = usesEditableEventTime
@@ -4981,6 +5268,38 @@ export default function App() {
       strength: goalModal.strength,
       createdAtIso: new Date().toISOString(),
     };
+
+    const relatedPenalty = findPotentialOpposingPenaltyForGoal(
+      safeEventFeed,
+      goalEvent.teamId,
+      goalEvent.period,
+      goalEvent.timeInPeriod,
+    );
+    if (relatedPenalty && goalPenaltyNoTimeServed === undefined) {
+      setGoalPenaltyDecisionModal({
+        source: "goal",
+        goalTeamName: goalEvent.teamName,
+        goalTimeInPeriod: goalEvent.timeInPeriod,
+        penaltyTeamName: relatedPenalty.teamName,
+        penaltyPlayerName: relatedPenalty.playerName ?? "Unknown Player",
+        penaltyInfraction: relatedPenalty.infraction ?? "Penalty",
+        penaltyTimeInPeriod: relatedPenalty.timeInPeriod,
+        timeDifferenceSeconds: eventTimeDifferenceSeconds(
+          goalEvent.timeInPeriod,
+          relatedPenalty.timeInPeriod,
+        ),
+      });
+      return;
+    }
+
+    if (relatedPenalty && goalPenaltyNoTimeServed !== undefined) {
+      const saved = await applyGoalPenaltyDecisionToExistingPenalty(
+        relatedPenalty,
+        goalEvent,
+        goalPenaltyNoTimeServed,
+      );
+      if (!saved) return;
+    }
 
     updateScore(goalModal.scoringTeamId);
     addEventToFeed(goalEvent);
@@ -5079,8 +5398,14 @@ export default function App() {
     if (!session || !canControlGame(session.role)) return;
     const teamName =
       teamId === homeTeamId ? session.homeTeam : session.awayTeam;
-    const periodLengthMinutes = getPeriodLengthMinutes(session.periodLength);
-    const elapsed = computeElapsedTime(periodLengthMinutes, session.clock);
+    const currentTime = buildEventTimeContext(
+      session.period,
+      session.clock,
+      session.periodLength,
+    );
+    const eventTime = isClockRunning
+      ? selectEventTimeContext(currentTime, stoppageEntryGrace, Date.now())
+      : currentTime;
 
     setResumeClockAfterPenaltyModal(false);
 
@@ -5088,9 +5413,9 @@ export default function App() {
       visible: true,
       penalizedTeamId: teamId,
       penalizedTeamName: teamName,
-      period: session.period,
-      clockRemaining: isBasicMode ? "" : session.clock,
-      timeInPeriod: isBasicMode ? "" : elapsed,
+      period: isBasicMode ? session.period : eventTime.period,
+      clockRemaining: isBasicMode ? "" : eventTime.clockRemaining,
+      timeInPeriod: isBasicMode ? "" : eventTime.timeInPeriod,
       playerId: "",
       infraction: QUICK_PICK_INFRACTIONS[0],
       durationMinutes: getPenaltyDurationMinutes("Minor"),
@@ -5104,6 +5429,19 @@ export default function App() {
     setPenaltyModalError("");
     setPenaltyModal(null);
     setResumeClockAfterPenaltyModal(false);
+  }
+
+  async function resolveGoalPenaltyDecision(noTimeServed: boolean) {
+    const source = goalPenaltyDecisionModal?.source;
+    if (!source) return;
+
+    setGoalPenaltyDecisionModal(null);
+    if (source === "goal") {
+      await saveGoalEvent(noTimeServed);
+      return;
+    }
+
+    await savePenaltyEvent(noTimeServed);
   }
 
   function openSetEditClockModal() {
@@ -5325,7 +5663,7 @@ export default function App() {
     setShowClockModal(false);
   }
 
-  async function savePenaltyEvent() {
+  async function savePenaltyEvent(goalPenaltyNoTimeServed?: boolean) {
     if (!session || !penaltyModal || !nextGame?.gameId) return;
     const usesEditableEventTime = isBasicMode || isPeriodEndPending;
     const elapsed = usesEditableEventTime
@@ -5364,6 +5702,39 @@ export default function App() {
             penalty.timeInPeriod === penaltyModal.timeInPeriod,
         )
       : undefined;
+    const relatedGoal =
+      !isTwoAndTen &&
+      !counterpartCoincidental &&
+      isGoalWashoutEligiblePenalty(normalizedPenaltyType)
+        ? findPotentialOpposingGoalForPenalty(
+            safeEventFeed,
+            penaltyModal.penalizedTeamId,
+            penaltyModal.period,
+            elapsed!,
+          )
+        : undefined;
+    if (relatedGoal && goalPenaltyNoTimeServed === undefined) {
+      setGoalPenaltyDecisionModal({
+        source: "penalty",
+        goalTeamName: relatedGoal.teamName,
+        goalTimeInPeriod: relatedGoal.timeInPeriod,
+        penaltyTeamName: penaltyModal.penalizedTeamName,
+        penaltyPlayerName: findPlayerName(
+          penaltyModal.penalizedTeamId,
+          penaltyModal.playerId,
+        ),
+        penaltyInfraction: penaltyModal.infraction,
+        penaltyTimeInPeriod: elapsed!,
+        timeDifferenceSeconds: eventTimeDifferenceSeconds(
+          relatedGoal.timeInPeriod,
+          elapsed!,
+        ),
+      });
+      return;
+    }
+    const washedOutByGoal = Boolean(
+      relatedGoal && goalPenaltyNoTimeServed,
+    );
 
     const penaltyEvent: GameFeedEvent = {
       localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -5388,6 +5759,13 @@ export default function App() {
       timeInPeriod: elapsed!,
       strength: "Even Strength",
       coincidental: Boolean(counterpartCoincidental),
+      washedOutByGoal,
+      goalPenaltyDisposition: relatedGoal
+        ? washedOutByGoal
+          ? "NoTimeServedDueToGoal"
+          : "ServedNormally"
+        : undefined,
+      relatedGoalClientEventId: relatedGoal?.localId,
       createdAtIso: new Date().toISOString(),
     };
 
@@ -5415,7 +5793,7 @@ export default function App() {
         (prev[penaltyModal.penalizedTeamId] ?? 0) + 1,
     }));
 
-    if (!isBasicMode) setActivePenalties((prev) => {
+    if (!isBasicMode && !washedOutByGoal) setActivePenalties((prev) => {
       const newPenalty: ActivePenalty = {
         id: penaltyEvent.localId,
         teamId: penaltyModal.penalizedTeamId,
@@ -5571,11 +5949,15 @@ export default function App() {
       getPeriodLengthMinutes(session.periodLength) * 60 * 1000;
 
     if (isClockRunning) {
+      rememberStoppageEventTime(session.period, session.clock);
+      clockRunningRef.current = false;
       gameClock.pause();
       setIsClockRunning(false);
       return;
     }
 
+    startStoppageEntryGrace();
+    clockRunningRef.current = true;
     gameClock.setDuration(periodDurationMs);
     gameClock.syncPausedRemaining(
       parseClockDisplayToMs(session.clock),
@@ -6856,7 +7238,7 @@ export default function App() {
     const awayId = game.awayTeamId;
     if (!homeId || !awayId) {
       setRosterError("Game data is missing team IDs.");
-      return;
+      return false;
     }
 
     setIsRosterLoading(true);
@@ -6929,10 +7311,12 @@ export default function App() {
         homeCount: homeRoster.length,
         awayCount: awayRoster.length,
       });
+      return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setRosterError(`Unable to load roster/coaches: ${message}`);
       trace("roster.load.error", { message });
+      return false;
     } finally {
       setIsRosterLoading(false);
     }
@@ -6944,6 +7328,64 @@ export default function App() {
     requestAnimationFrame(() => {
       rosterScrollViewRef.current?.scrollTo({ y: rosterScrollOffsetRef.current, animated: false });
     });
+  }
+
+  async function checkForRosterUpdates() {
+    const gameId = nextGame?.gameId;
+    if (
+      rosterUpdateCheckInFlightRef.current ||
+      !gameId ||
+      !session ||
+      !isRosterStatusLoaded
+    ) return;
+    const teamIds = [homeTeamId, awayTeamId].filter(
+      (teamId): teamId is string => Boolean(teamId),
+    );
+    if (teamIds.length !== 2) return;
+
+    rosterUpdateCheckInFlightRef.current = true;
+    try {
+      const savedLineups = await Promise.all(
+        teamIds.map((teamId) => fetchSavedLineup(gameId, teamId, session.code)),
+      );
+      const latest = Object.fromEntries(
+        teamIds.map((teamId, index) => [
+          teamId,
+          {
+            version: savedLineups[index].version,
+            locked: savedLineups[index].locked,
+          },
+        ]),
+      );
+      setRosterUpdateTeamIds(findChangedLineupTeamIds(lineupByTeam, latest));
+    } catch (err) {
+      trace("roster.update-check.error", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      rosterUpdateCheckInFlightRef.current = false;
+    }
+  }
+
+  async function applyLatestGameRoster() {
+    if (!nextGame || !session || isApplyingRosterUpdate) return;
+    setIsApplyingRosterUpdate(true);
+    const loaded = await loadRosterAndCoaches(
+      nextGame,
+      session.code,
+      true,
+      currentGoalieByTeam,
+    );
+    if (loaded) {
+      setRosterUpdateTeamIds([]);
+      setRosterError("");
+    } else {
+      Alert.alert(
+        "Roster Refresh Failed",
+        "The latest game roster could not be loaded. Check the connection and try again.",
+      );
+    }
+    setIsApplyingRosterUpdate(false);
   }
 
   function toggleStarter(teamId: string, playerId: string) {
@@ -7425,6 +7867,7 @@ export default function App() {
     setIsRefreshingNextGame(false);
     setNextGameMessage("No Scheduled Games Found");
     setIsRosterLoading(false);
+    setIsRosterStatusLoaded(false);
     setRosterError("");
     setRostersByTeam({});
     setCoachesByTeam({});
@@ -7437,6 +7880,9 @@ export default function App() {
     setOfficialsError("");
     setShowStartConfirm(false);
     setIsClockRunning(false);
+    clockRunningRef.current = false;
+    lastStoppageEventTimeRef.current = null;
+    setStoppageEntryGrace(null);
     setPeriodController({ state: "NOT_STARTED", isOvertime: false });
     setIntermissionSeconds(0);
     setShowPeriodOverVerify(false);
@@ -7448,6 +7894,7 @@ export default function App() {
     setPenaltyModal(null);
     setResumeClockAfterPenaltyModal(false);
     setPenaltyModalError("");
+    setGoalPenaltyDecisionModal(null);
     setTimeoutModal(null);
     setGoalieModal(null);
     setEventActionModal(null);
@@ -7471,6 +7918,7 @@ export default function App() {
     setSyncState("up_to_date");
     setPendingSyncCount(0);
     setEventFeed([]);
+    setEventTypeFilters({ Shot: false, Goal: true, Penalty: true });
     setHomeShotsByPeriod({ 1: 0, 2: 0, 3: 0, OT: 0 });
     setAwayShotsByPeriod({ 1: 0, 2: 0, 3: 0, OT: 0 });
     setShotHistory([]);
@@ -7597,19 +8045,15 @@ export default function App() {
     ]);
   }
 
-  function finalizeGameToSummary() {
+  async function prepareGameFinalization() {
     setIsClockRunning(false);
     gameClock.pause();
-    setPeriodController((prev) => ({ ...prev, state: "NOT_STARTED" }));
     setGameHasEnded(true);
     setEmailDeliveryStatus("idle");
     setEmailDeliveryMessage("");
-    setStage("gameSummary");
-    void clearActiveGameSnapshot();
-  }
-
-  async function openSendScoresheet() {
     setSendScoresheetError("");
+    setStage("finalizeGame");
+
     const isVarsityGame = isVarsityLevelName(
       nextGame?.levelName || session?.level || "",
     );
@@ -7646,7 +8090,19 @@ export default function App() {
     }
 
     setSendRecipientSelection(defaults);
+  }
+
+  function openSendScoresheet() {
+    setSendScoresheetError("");
     setStage("sendScoresheet");
+  }
+
+  function returnToGameFromFinalization() {
+    setGameHasEnded(false);
+    setEmailDeliveryStatus("idle");
+    setEmailDeliveryMessage("");
+    setSendScoresheetError("");
+    setStage("gameDashboard");
   }
 
   function addCustomEmailRecipient() {
@@ -7895,7 +8351,14 @@ export default function App() {
 
   async function handleSendScoresAndFinalize() {
     if (!nextGame?.gameId) {
-      await logout();
+      setSendScoresheetError(
+        "Game Not Finalized: the scheduled game identifier is missing.",
+      );
+      setEmailDeliveryStatus("failed");
+      setEmailDeliveryMessage(
+        "The game data has been preserved. Return to the game and try again.",
+      );
+      setStage("finalizeGame");
       return;
     }
 
@@ -7906,6 +8369,36 @@ export default function App() {
 
     try {
       const completePayload = buildCompleteGamePayload();
+      await flushAllOfflineQueues();
+
+      const [queuedGoals, queuedShots, queuedPenalties, queuedGoalies] =
+        await Promise.all([
+          getQueuedEventsForKey(GOAL_OFFLINE_QUEUE_KEY),
+          getQueuedEventsForKey(SHOT_OFFLINE_QUEUE_KEY),
+          getQueuedEventsForKey(PENALTY_OFFLINE_QUEUE_KEY),
+          getQueuedEventsForKey(GOALIE_OFFLINE_QUEUE_KEY),
+        ]);
+      const pendingEventCount =
+        queuedGoals.length +
+        queuedShots.length +
+        queuedPenalties.length +
+        queuedGoalies.length;
+
+      if (pendingEventCount > 0) {
+        await queuePendingFinalizeRequest(
+          nextGame.gameId,
+          completePayload,
+          `${pendingEventCount} game event${pendingEventCount === 1 ? "" : "s"} must sync before finalization.`,
+        );
+        await clearActiveGameSnapshot();
+        setEmailDeliveryStatus("queued");
+        setEmailDeliveryMessage(
+          `Finalization is safely queued behind ${pendingEventCount} pending game event${pendingEventCount === 1 ? "" : "s"}.`,
+        );
+        setStage("finalizeGame");
+        return;
+      }
+
       const completion = await completeGameInBackend(
         nextGame.gameId,
         completePayload,
@@ -7915,15 +8408,18 @@ export default function App() {
         const message =
           completion?.emailError ||
           "Game finalized, but sending scoresheet email failed.";
+        await clearActiveGameSnapshot();
         setEmailDeliveryStatus("failed");
         setEmailDeliveryMessage(message);
-        setSendScoresheetError(message);
+        setSendScoresheetError("");
+        setStage("finalizeGame");
         return;
       }
 
+      await clearActiveGameSnapshot();
       setEmailDeliveryStatus("sent");
-      setEmailDeliveryMessage("Scoresheet email sent.");
-      setStage("gameSummary");
+      setEmailDeliveryMessage("The final score was saved and the scoresheet was sent.");
+      setStage("finalizeGame");
       setTimeout(() => {
         void logout();
       }, 1300);
@@ -7942,7 +8438,8 @@ export default function App() {
             "Offline: finalization queued and will sync automatically when connection returns.",
           );
           setSendScoresheetError("");
-          setStage("gameSummary");
+          await clearActiveGameSnapshot();
+          setStage("finalizeGame");
           return;
         } catch (queueErr) {
           const queueMessage =
@@ -7962,6 +8459,7 @@ export default function App() {
       setEmailDeliveryStatus("failed");
       setEmailDeliveryMessage(message);
       setSendScoresheetError(message);
+      setStage("finalizeGame");
       trace("game.complete.error", { message });
     } finally {
       setIsFinalizingGame(false);
@@ -7977,14 +8475,14 @@ export default function App() {
     );
     if (missing) {
       setSuspensionNotesError(
-        "Referee notes are required for every possible suspension penalty.",
+        "Referee notes are required for every Match and DQ penalty.",
       );
       return;
     }
 
     setSuspensionNotesError("");
     setShowSuspensionNotesModal(false);
-    finalizeGameToSummary();
+    void prepareGameFinalization();
   }
 
   function beginHeadCoachSignature(teamId: string, teamName: string) {
@@ -8263,13 +8761,20 @@ export default function App() {
       Alert.alert("Game Not Started", "Start the official game before ending it.");
       return;
     }
+    if (clockRunningRef.current) {
+      Alert.alert(
+        "Stop Clock First",
+        "Stop the game clock before opening game finalization.",
+      );
+      return;
+    }
     if (gameDqPenaltyEvents.length > 0) {
       setSuspensionNotesError("");
       setShowSuspensionNotesModal(true);
       return;
     }
 
-    finalizeGameToSummary();
+    void prepareGameFinalization();
   }
 
   return (
@@ -9594,7 +10099,7 @@ export default function App() {
                   </Pressable>
                   <Pressable
                     style={styles.primaryButton}
-                    onPress={saveGoalEvent}
+                    onPress={() => void saveGoalEvent()}
                   >
                     <Text style={styles.primaryButtonText}>Save Goal</Text>
                   </Pressable>
@@ -10118,11 +10623,10 @@ export default function App() {
           >
             <View style={styles.confirmOverlay}>
               <View style={styles.goalModal}>
-                <Text style={styles.goalModalTitle}>Suspension Notes</Text>
+                <Text style={styles.goalModalTitle}>Required Penalty Notes</Text>
                 <Text style={styles.goalModalSubtitle}>
-                  Enter referee notes for DQ and suspension-related penalties.
-                  These notes are stored with the game and included in review
-                  reporting.
+                  Enter referee notes for Match and DQ penalties. These notes
+                  are stored with the game and included in review reporting.
                 </Text>
                 {suspensionNotesError ? (
                   <Text style={styles.error}>{suspensionNotesError}</Text>
@@ -11550,11 +12054,74 @@ export default function App() {
                   </Pressable>
                   <Pressable
                     style={styles.primaryButton}
-                    onPress={savePenaltyEvent}
+                    onPress={() => void savePenaltyEvent()}
                   >
                     <Text style={styles.primaryButtonText}>Save Penalty</Text>
                   </Pressable>
                 </View>
+              </View>
+            </View>
+          </Modal>
+        ) : null}
+
+        {goalPenaltyDecisionModal ? (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            presentationStyle="overFullScreen"
+            onRequestClose={() => setGoalPenaltyDecisionModal(null)}
+          >
+            <View style={styles.confirmOverlay}>
+              <View style={styles.goalModal}>
+                <Text style={styles.goalModalTitle}>
+                  Potential Goal/Penalty Same Stoppage
+                </Text>
+                <Text style={styles.goalModalSubtitle}>
+                  {goalPenaltyDecisionModal.goalTeamName} scored at{" "}
+                  {goalPenaltyDecisionModal.goalTimeInPeriod}.{" "}
+                  {goalPenaltyDecisionModal.penaltyTeamName}{" "}
+                  {goalPenaltyDecisionModal.penaltyPlayerName} received{" "}
+                  {goalPenaltyDecisionModal.penaltyInfraction} at{" "}
+                  {goalPenaltyDecisionModal.penaltyTimeInPeriod}. These events
+                  were recorded{" "}
+                  {goalPenaltyDecisionModal.timeDifferenceSeconds === 0
+                    ? "at the same time"
+                    : `${goalPenaltyDecisionModal.timeDifferenceSeconds} second${
+                        goalPenaltyDecisionModal.timeDifferenceSeconds === 1
+                          ? ""
+                          : "s"
+                      } apart`}
+                  .
+                </Text>
+                <Text style={styles.goalPenaltyDecisionQuestion}>
+                  Did the goal cancel the penalty time?
+                </Text>
+                <Text style={styles.goalModalSubtitle}>
+                  Yes: no penalty time is served. No: the full penalty is
+                  served.
+                </Text>
+                <View style={styles.rowButtons}>
+                  <Pressable
+                    style={styles.secondaryButton}
+                    onPress={() => void resolveGoalPenaltyDecision(false)}
+                  >
+                    <Text style={styles.secondaryButtonText}>No</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.primaryButton}
+                    onPress={() => void resolveGoalPenaltyDecision(true)}
+                  >
+                    <Text style={styles.primaryButtonText}>Yes</Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  style={styles.secondaryButton}
+                  onPress={() => setGoalPenaltyDecisionModal(null)}
+                >
+                  <Text style={styles.secondaryButtonText}>Back</Text>
+                </Pressable>
               </View>
             </View>
           </Modal>
@@ -11743,6 +12310,28 @@ export default function App() {
           <View style={styles.card}>
             <Text style={styles.title}>Game Dashboard</Text>
             <Text style={styles.note}>{dashboardMatchupSummary}</Text>
+
+            {rosterUpdateTeamIds.length ? (
+              <View style={styles.rosterUpdateBanner}>
+                <View style={styles.rosterUpdateText}>
+                  <Text style={styles.rosterUpdateTitle}>Game roster updated</Text>
+                  <Text style={styles.rosterUpdateMessage}>
+                    An administrator changed the {rosterUpdateTeamIds.map((teamId) =>
+                      teamId === homeTeamId ? session.homeTeam : session.awayTeam
+                    ).join(" and ")} game roster. Apply the update to use the added players for goals, assists, penalties, and event corrections.
+                  </Text>
+                </View>
+                <Pressable
+                  style={[styles.primaryButton, isApplyingRosterUpdate && styles.disabledButton]}
+                  disabled={isApplyingRosterUpdate}
+                  onPress={() => void applyLatestGameRoster()}
+                >
+                  <Text style={styles.primaryButtonText}>
+                    {isApplyingRosterUpdate ? "Applying..." : "Apply Roster Update"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
             <Text style={styles.sectionLabel}>LIVE SCOREBOARD</Text>
 
@@ -12391,11 +12980,21 @@ export default function App() {
                         ) : event.eventType === "Penalty" ? (
                           <>
                             <Text style={styles.eventTitle}>
-                              {event.teamName} PENALTY - {event.playerName}
+                              {event.teamName} PENALTY -{" "}
+                              {formatCompactRunningTotal(
+                                event.playerName,
+                                runningEventStats[event.localId]?.penaltyTotal,
+                              )}
                             </Text>
                             <Text style={styles.eventSubtitle}>
                               {event.penaltyType} • {event.infraction} •{" "}
                               {event.durationMinutes} min
+                              {event.washedOutByGoal
+                                ? " • No time served - opposing goal"
+                                : event.goalPenaltyDisposition ===
+                                    "ServedNormally"
+                                  ? " • Full penalty served"
+                                : ""}
                             </Text>
                           </>
                         ) : event.eventType === "Shot" ? (
@@ -12502,6 +13101,24 @@ export default function App() {
                   ]}
                 >
                   Officials
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.secondaryButton,
+                  styles.dashboardInfoButton,
+                  isApplyingRosterUpdate && styles.disabledButton,
+                ]}
+                disabled={isApplyingRosterUpdate}
+                onPress={() => void applyLatestGameRoster()}
+              >
+                <Text
+                  style={[
+                    styles.secondaryButtonText,
+                    styles.dashboardInfoButtonText,
+                  ]}
+                >
+                  {isApplyingRosterUpdate ? "Refreshing Roster..." : "Refresh Game Roster"}
                 </Text>
               </Pressable>
             </View>
@@ -12630,6 +13247,125 @@ export default function App() {
               </View>
             </View>
           </Modal>
+        ) : null}
+
+        {stage === "finalizeGame" && session ? (
+          <View style={styles.card}>
+            <Text style={styles.title}>Finalize Game</Text>
+
+            {emailDeliveryStatus === "idle" ||
+            (emailDeliveryStatus === "failed" && sendScoresheetError) ? (
+              <View
+                style={styles.finalizationWarning}
+                testID="game-not-finalized-warning"
+              >
+                <Text style={styles.finalizationWarningTitle}>
+                  This game is not finalized yet
+                </Text>
+                <Text style={styles.finalizationWarningText}>
+                  Review the final score and recipients, then select Finalize
+                  Game &amp; Send Scoresheet to officially complete the game.
+                </Text>
+              </View>
+            ) : null}
+
+            {emailDeliveryStatus !== "idle" ? (
+              <View
+                style={[
+                  styles.emailStatusBadge,
+                  emailDeliveryStatus === "sent"
+                    ? styles.emailStatusBadgeSent
+                    : emailDeliveryStatus === "queued"
+                      ? styles.emailStatusBadgeQueued
+                      : styles.emailStatusBadgeFailed,
+                ]}
+              >
+                <Text style={styles.emailStatusBadgeTitle}>
+                  {emailDeliveryStatus === "sent"
+                    ? "Game Finalized"
+                    : emailDeliveryStatus === "queued"
+                      ? "Finalization Safely Queued"
+                      : sendScoresheetError
+                        ? "Game Not Finalized"
+                        : "Game Finalized - Email Failed"}
+                </Text>
+                {emailDeliveryMessage ? (
+                  <Text style={styles.emailStatusBadgeText}>
+                    {emailDeliveryMessage}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            <Text style={styles.sectionLabel}>FINAL SCORE</Text>
+            <View style={styles.finalScoreCard}>
+              <View style={styles.finalScoreTeamRow}>
+                <Text style={styles.finalScoreTeamName}>{session.awayTeam}</Text>
+                <Text style={styles.finalScoreValue}>{session.awayScore}</Text>
+              </View>
+              <View style={styles.finalScoreTeamRow}>
+                <Text style={styles.finalScoreTeamName}>{session.homeTeam}</Text>
+                <Text style={styles.finalScoreValue}>{session.homeScore}</Text>
+              </View>
+            </View>
+
+            <Text style={styles.sectionLabel}>SCORESHEET RECIPIENTS</Text>
+            <View style={styles.summarySectionCard}>
+              <Text style={styles.finalizationRecipientSummary}>
+                Coaches: {selectedRecipientCounts.coaches} • Media:{" "}
+                {selectedRecipientCounts.media} • Officials:{" "}
+                {selectedRecipientCounts.officials} • Additional:{" "}
+                {selectedRecipientCounts.additional}
+              </Text>
+              <Pressable
+                style={styles.secondaryButton}
+                onPress={openSendScoresheet}
+                disabled={isFinalizingGame || emailDeliveryStatus === "sent"}
+              >
+                <Text style={styles.secondaryButtonText}>Edit Recipients</Text>
+              </Pressable>
+            </View>
+
+            <Text style={[styles.footerHint, syncStatusStyle]}>
+              {syncStatusText}
+            </Text>
+
+            {sendScoresheetError ? (
+              <Text style={styles.error}>{sendScoresheetError}</Text>
+            ) : null}
+
+            {emailDeliveryStatus === "queued" ||
+            (emailDeliveryStatus === "failed" && !sendScoresheetError) ? (
+              <Pressable style={styles.primaryButton} onPress={logout}>
+                <Text style={styles.primaryButtonText}>Return to Login</Text>
+              </Pressable>
+            ) : emailDeliveryStatus !== "sent" ? (
+              <View style={styles.rowButtons}>
+                <Pressable
+                  style={styles.secondaryButton}
+                  onPress={returnToGameFromFinalization}
+                  disabled={isFinalizingGame}
+                >
+                  <Text style={styles.secondaryButtonText}>Return to Game</Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.primaryButton,
+                    isFinalizingGame && styles.disabledButton,
+                  ]}
+                  onPress={handleSendScoresAndFinalize}
+                  disabled={isFinalizingGame}
+                  testID="finalize-game-and-send"
+                >
+                  <Text style={styles.primaryButtonText}>
+                    {isFinalizingGame
+                      ? "Finalizing Game..."
+                      : "Finalize Game & Send Scoresheet"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
         ) : null}
 
         {stage === "gameSummary" && session ? (
@@ -13287,7 +14023,7 @@ export default function App() {
             <View style={styles.rowButtons}>
               <Pressable
                 style={styles.secondaryButton}
-                onPress={() => setStage("gameSummary")}
+                onPress={() => setStage("finalizeGame")}
               >
                 <Text style={styles.secondaryButtonText}>Back</Text>
               </Pressable>
@@ -13302,7 +14038,7 @@ export default function App() {
                 <Text style={styles.primaryButtonText}>
                   {isFinalizingGame
                     ? "Finalizing..."
-                    : "Send Scores & Finalize Game"}
+                    : "Finalize Game & Send Scoresheet"}
                 </Text>
               </Pressable>
             </View>
@@ -14362,6 +15098,32 @@ const styles = StyleSheet.create({
   },
   dashboardInfoButtonText: {
     textAlign: "center",
+  },
+  rosterUpdateBanner: {
+    width: "100%",
+    borderWidth: 2,
+    borderColor: "#2DD4BF",
+    borderRadius: 12,
+    backgroundColor: "rgba(45,212,191,0.12)",
+    padding: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16,
+  },
+  rosterUpdateText: {
+    flex: 1,
+    gap: 4,
+  },
+  rosterUpdateTitle: {
+    color: "#5EEAD4",
+    fontSize: 17,
+    fontWeight: "900",
+  },
+  rosterUpdateMessage: {
+    color: "#E8EDF5",
+    fontSize: 13,
+    fontWeight: "700",
   },
   periodEndPendingBanner: {
     width: "100%",
@@ -15531,6 +16293,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginBottom: 2,
   },
+  goalPenaltyDecisionQuestion: {
+    color: "#FFD27A",
+    textAlign: "center",
+    fontSize: 18,
+    fontWeight: "900",
+    marginVertical: 14,
+  },
   goalLockedGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -16153,6 +16922,61 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     textTransform: "uppercase",
     letterSpacing: 0.3,
+  },
+  finalizationWarning: {
+    borderWidth: 2,
+    borderColor: "rgba(255,191,71,0.9)",
+    borderRadius: 12,
+    padding: 14,
+    backgroundColor: "rgba(255,191,71,0.14)",
+    marginBottom: 16,
+  },
+  finalizationWarningTitle: {
+    color: "#FFD27A",
+    fontSize: 18,
+    fontWeight: "900",
+    textTransform: "uppercase",
+    marginBottom: 6,
+  },
+  finalizationWarningText: {
+    color: "#F4E2BE",
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 20,
+  },
+  finalScoreCard: {
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: "rgba(255,255,255,0.04)",
+    marginBottom: 14,
+  },
+  finalScoreTeamRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 8,
+  },
+  finalScoreTeamName: {
+    color: "#E8EDF5",
+    fontSize: 20,
+    fontWeight: "800",
+    flex: 1,
+  },
+  finalScoreValue: {
+    color: "#FFFFFF",
+    fontSize: 32,
+    fontWeight: "900",
+    marginLeft: 16,
+  },
+  finalizationRecipientSummary: {
+    color: "#D6E1EE",
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 20,
+    marginBottom: 12,
   },
   emailStatusBadge: {
     borderWidth: 1,

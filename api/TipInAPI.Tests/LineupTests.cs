@@ -252,6 +252,89 @@ namespace TipInAPI.Tests
         }
 
         [Fact]
+        public async Task AdminAddParticipants_PreservesLockAndStarters_AndRecordsAudit()
+        {
+            SetLevel("Varsity");
+            BuildRoster(7);
+            await Save(0, _players.Take(6), _players.Take(6));
+            await Sign(1);
+
+            var result = await _lineups.AddParticipantsAsync(
+                _gameId,
+                _db.HostTeamId,
+                _db.HostAdminId,
+                new AddGameParticipantsRequest
+                {
+                    ExpectedVersion = 1,
+                    PlayerIds = new List<Guid> { _players[6] },
+                    Reason = "Player participated in the game",
+                });
+
+            Assert.Equal(CoachRosterOutcome.Ok, result.Outcome);
+            var state = Assert.IsType<LineupState>((await _lineups.GetAsync(_gameId, _db.HostTeamId)).Data);
+            Assert.True(state.Locked);
+            Assert.Equal(2, state.Version);
+            Assert.Contains(_players[6], state.ParticipantIds);
+            Assert.Equal(_players.Take(6), state.StarterIds);
+            Assert.Equal("Player participated in the game", state.LastAmendmentReason);
+            Assert.NotNull(state.LastAmendedAtUtc);
+            Assert.False((await _lineups.ListGamesForTeamAsync(_db.HostTeamId)).Single(g => g.GameId == _gameId).NeedsLineup);
+            Assert.Equal(_players.Take(6), (await _lineups.GetLockedStartersAsync(_gameId))[_db.HostTeamId]);
+            Assert.Equal(
+                "AdminAdd",
+                _db.Scalar<string>(
+                    "SELECT TOP 1 EventType FROM GameLineupEvents WHERE GameId = @g ORDER BY CreatedAtUtc DESC, EventId DESC",
+                    new { g = _gameId }));
+        }
+
+        [Fact]
+        public async Task AdminAddParticipants_IsAdditiveAndRequiresCurrentVersion()
+        {
+            SetLevel("Varsity");
+            BuildRoster(7);
+            await Save(0, _players.Take(6), _players.Take(6));
+
+            var stale = await _lineups.AddParticipantsAsync(
+                _gameId,
+                _db.HostTeamId,
+                _db.HostAdminId,
+                new AddGameParticipantsRequest
+                {
+                    ExpectedVersion = 0,
+                    PlayerIds = new List<Guid> { _players[6] },
+                    Reason = "Late correction",
+                });
+            Assert.Equal(CoachRosterOutcome.Warning, stale.Outcome);
+
+            var duplicate = await _lineups.AddParticipantsAsync(
+                _gameId,
+                _db.HostTeamId,
+                _db.HostAdminId,
+                new AddGameParticipantsRequest
+                {
+                    ExpectedVersion = 1,
+                    PlayerIds = new List<Guid> { _players[0] },
+                    Reason = "Late correction",
+                });
+            Assert.Equal(CoachRosterOutcome.Invalid, duplicate.Outcome);
+        }
+
+        [Fact]
+        public async Task AdminGameRoster_SeparatesParticipantsFromAvailablePlayers()
+        {
+            SetLevel("Varsity");
+            BuildRoster(7);
+            await Save(0, _players.Take(6), _players.Take(6));
+
+            var result = await _lineups.GetAdminGameRosterAsync(_gameId, _db.HostTeamId);
+
+            Assert.Equal(CoachRosterOutcome.Ok, result.Outcome);
+            var roster = Assert.IsType<AdminGameRosterState>(result.Data);
+            Assert.Equal(6, roster.Players.Count(player => player.IsParticipant));
+            Assert.Equal(_players[6], Assert.Single(roster.Players.Where(player => !player.IsParticipant)).PlayerId);
+        }
+
+        [Fact]
         public async Task SignedSnapshot_IsNotAffectedByLaterRosterChanges()
         {
             SetLevel("Varsity");

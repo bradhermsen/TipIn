@@ -38,6 +38,7 @@ function twoAndTenBindings(overrides = {}) {
     isPeriodEndPending: false,
     homeTeamId: 'home', awayTeamId: 'away',
     activePenalties: [],
+    safeEventFeed: [],
     penaltyModal: {
       penalizedTeamId: 'away', penalizedTeamName: 'Away', playerId: 'p12', period: 1,
       clockRemaining: '10:00', timeInPeriod: '07:00', penaltyType: 'Minor',
@@ -49,6 +50,9 @@ function twoAndTenBindings(overrides = {}) {
     shouldAffectManpower: type => penaltyRuleStub(type).affectsManpower,
     shouldRequireRefereeNotes: () => false,
     shouldRequireSuspensionReview: () => false,
+    isGoalWashoutEligiblePenalty: () => false,
+    findPotentialOpposingGoalForPenalty: () => undefined,
+    setGoalPenaltyDecisionModal: () => {},
     findPlayerName: (_team, id) => `Player ${id}`,
     addEventToFeed: event => state.events.push(event),
     setActivePenalties: fn => { state.penalties = fn(state.penalties); },
@@ -118,6 +122,43 @@ test('the misconduct half can carry its own infraction while regular penalties s
   assert.equal(plain.state.events.length, 1);
   assert.equal(plain.state.events[0].linkedGroupId, undefined);
   assert.equal(plain.state.pim.p12.penaltyMinutes, 2);
+});
+
+test('a minor entered after an opposing goal is logged without starting its clock', async () => {
+  const bindings = twoAndTenBindings({
+    safeEventFeed: [
+      { localId: 'goal', eventType: 'Goal', teamId: 'home', teamName: 'Home', period: 1, timeInPeriod: '07:00' },
+    ],
+    isGoalWashoutEligiblePenalty: () => true,
+    findPotentialOpposingGoalForPenalty: events => events[0],
+  });
+  bindings.penaltyModal.isTwoAndTen = false;
+  const c = load(['savePenaltyEvent', 'parseClockToSeconds'], bindings);
+  await c.savePenaltyEvent(true);
+
+  assert.equal(bindings.state.events.length, 1);
+  assert.equal(bindings.state.events[0].washedOutByGoal, true);
+  assert.equal(bindings.state.penalties.length, 0);
+  assert.equal(bindings.state.pim.p12.penaltyMinutes, 2);
+  assert.equal(bindings.state.teamCounts.away, 1);
+});
+
+test('a post-goal minor can be explicitly served as a normal penalty', async () => {
+  const bindings = twoAndTenBindings({
+    safeEventFeed: [
+      { localId: 'goal', eventType: 'Goal', teamId: 'home', teamName: 'Home', period: 1, timeInPeriod: '07:03' },
+    ],
+    isGoalWashoutEligiblePenalty: () => true,
+    findPotentialOpposingGoalForPenalty: events => events[0],
+  });
+  bindings.penaltyModal.isTwoAndTen = false;
+  const c = load(['savePenaltyEvent', 'parseClockToSeconds'], bindings);
+  await c.savePenaltyEvent(false);
+
+  assert.equal(bindings.state.events[0].washedOutByGoal, false);
+  assert.equal(bindings.state.events[0].goalPenaltyDisposition, 'ServedNormally');
+  assert.equal(bindings.state.events[0].relatedGoalClientEventId, 'goal');
+  assert.equal(bindings.state.penalties.length, 1);
 });
 
 test('penalty timers derive from game-clock anchors, eliminating drift across pauses and periods', () => {

@@ -80,6 +80,7 @@ var host = new HostBuilder()
         services.AddScoped<IAccessCodeValidator, AccessCodeValidator>();
         services.AddScoped<IEmailService, SmtpEmailService>();
         services.AddScoped<IGameSummaryReportService, GameSummaryReportService>();
+        services.AddScoped<IGameStatCorrectionService, GameStatCorrectionService>();
         services.AddSingleton<IGatewaySecretProtector, GatewaySecretProtector>();
         services.AddSingleton<IUserStatusCache>(sp =>
             new UserStatusCache(new SqlConnectionFactory(sp.GetRequiredService<IConfiguration>())));

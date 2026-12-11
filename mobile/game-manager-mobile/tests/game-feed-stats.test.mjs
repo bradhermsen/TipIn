@@ -44,6 +44,19 @@ function goal(
   };
 }
 
+function penalty(localId, timeInPeriod, playerId, teamId = "home") {
+  return {
+    localId,
+    eventType: "Penalty",
+    teamId,
+    playerId,
+    playerName: `Player ${playerId}`,
+    period: 2,
+    timeInPeriod,
+    createdAtIso: `2026-12-09T18:${timeInPeriod}:30Z`,
+  };
+}
+
 test("calculates running totals chronologically from a newest-first feed", () => {
   const totals = buildRunningGameStats([
     goal("third", "11:17", "scorer", "a3", "shared"),
@@ -76,6 +89,20 @@ test("uses player IDs and keeps opposing teams separate", () => {
 
   assert.equal(totals.home.goalTotal, 1);
   assert.equal(totals.away.goalTotal, 1);
+});
+
+test("calculates running penalty-event totals independently by player and team", () => {
+  const totals = buildRunningGameStats([
+    penalty("third", "11:00", "penalized"),
+    penalty("away", "10:00", "penalized", "away"),
+    penalty("second", "09:00", "penalized"),
+    penalty("first", "08:00", "penalized"),
+  ]);
+
+  assert.equal(totals.first.penaltyTotal, 1);
+  assert.equal(totals.second.penaltyTotal, 2);
+  assert.equal(totals.third.penaltyTotal, 3);
+  assert.equal(totals.away.penaltyTotal, 1);
 });
 
 test("formats compact and announcer totals", () => {

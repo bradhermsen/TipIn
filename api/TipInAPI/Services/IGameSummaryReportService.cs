@@ -76,6 +76,7 @@ namespace TipInAPI.Services
         public string Infraction { get; set; } = string.Empty;
         public int DurationMinutes { get; set; }
         public string? PenaltyType { get; set; }
+        public string? GoalPenaltyDisposition { get; set; }
         public string? Notes { get; set; }
     }
 
