@@ -40,8 +40,10 @@ function gatewayContext(phase) {
     clockRunningRef: { current: false },
     eventEntryModalOpenRef: { current: false },
     sessionPeriodRef: { current: 1 }, sessionPeriodLengthRef: { current: '17' },
+    sessionRef: { current: { period: 1, periodLength: '17' } },
     gatewayLastClockSecondsRef: { current: null },
     getPeriodLengthMinutes: () => 17,
+    getSessionPeriodDurationSeconds: () => 17 * 60,
     buildClockDisplayFromGatewayPayload: p => p.clock,
     parseClockDisplayToMs: s => Number(s.split(':')[0]) * 60000 + Number(s.split(':')[1]) * 1000,
     parseClockToSeconds: s => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1]),
@@ -132,6 +134,7 @@ test('beginning scoreboard periods leaves physical clock alone and explicitly ad
     periodExpiryHandledRef: { current: true }, officialClockArmedRef: { current: true },
     periodControllerStateRef: { current: 'INTERMISSION' },
     penaltyClockCarryMsRef: { current: 0 }, penaltyClockPrevRemainingMsRef: { current: null },
+    getSessionPeriodDurationSeconds: () => 17 * 60,
     setIsPeriodEndPending() {},
     setActivePenalties: fn => assert.equal(fn([{ remainingSeconds: 30 }, { remainingSeconds: 0 }]).length, 1),
     setPeriodController: value => { state = value; },
@@ -192,19 +195,50 @@ test('opening the dashboard saves pregame without starting the official game', a
 
 test('clock recovery preserves current remaining time while a new period resets only the tablet timer', () => {
   const times = [];
+  const patches = [];
   const c = load(['activateOfficialPeriod'], {
-    session: { clock: '08:30', periodLength: '17' }, gameMode: 'clock',
+    session: { clock: '08:30', periodLength: '17', periodDurationsSeconds: { 1: 15 * 60 } }, gameMode: 'clock',
     periodExpiryHandledRef: {}, officialClockArmedRef: {}, periodControllerStateRef: {},
     penaltyClockCarryMsRef: {}, penaltyClockPrevRemainingMsRef: {},
     setIsPeriodEndPending() {},
     setActivePenalties() {}, setPeriodController() {}, setIntermissionSeconds() {}, setIsClockRunning() {},
-    getPeriodLengthMinutes: () => 17, parseClockDisplayToMs: () => 510000,
-    formatSecondsToClock: seconds => String(seconds), updateSession() {},
+    getSessionPeriodDurationSeconds: (_session, period) => period <= 3 ? 15 * 60 : 8 * 60,
+    parseClockDisplayToMs: () => 510000,
+    formatSecondsToClock: seconds => String(seconds), updateSession: patch => patches.push(patch),
     gameClock: { pause() {}, syncPausedRemaining: value => times.push(value) },
   });
   c.activateOfficialPeriod(2, true);
   c.activateOfficialPeriod(3);
-  assert.deepEqual(times, [510000, 1020000]);
+  assert.deepEqual(times, [510000, 900000]);
+  assert.equal(patches[0].periodDurationsSeconds[2], 510);
+  assert.equal(patches[1].periodDurationsSeconds[3], 900);
+});
+
+test('setting the clock before a period starts records its runtime duration without changing an active period', () => {
+  const patches = [];
+  const durations = [];
+  const bindings = {
+    session: { period: 2, periodLength: '17', periodDurationsSeconds: { 1: 15 * 60, 2: 15 * 60 } },
+    periodController: { state: 'IN_PROGRESS' },
+    officialClockArmedRef: { current: false },
+    clockModalMinutes: 15, clockModalSeconds: 0,
+    getSessionPeriodDurationSeconds: () => 15 * 60,
+    formatSecondsToClock: seconds => `${seconds}`,
+    updateSession: patch => patches.push(patch),
+    setShowClockModal() {},
+    gameClock: { syncPausedRemaining: (_remaining, duration) => durations.push(duration) },
+  };
+  const c = load(['applyManualClockAdjustment'], bindings);
+  c.applyManualClockAdjustment();
+  assert.equal(patches[0].periodDurationsSeconds[2], 15 * 60);
+  assert.equal(durations[0], 15 * 60 * 1000);
+
+  bindings.officialClockArmedRef.current = true;
+  bindings.clockModalMinutes = 14;
+  c.clockModalMinutes = 14;
+  c.applyManualClockAdjustment();
+  assert.equal(Object.hasOwn(patches[1], 'periodDurationsSeconds'), false);
+  assert.equal(durations[1], 15 * 60 * 1000);
 });
 
 test('snapshot and lightweight resume both persist and restore the explicit phase', () => {

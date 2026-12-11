@@ -39,6 +39,7 @@ function eventBindings(overrides = {}) {
     activePenalties: [],
     safeEventFeed: [],
     canControlGame: () => true,
+    getSessionPeriodDurationSeconds: () => 17 * 60,
     findPlayerName: () => 'Test Player',
     addEventToFeed: event => events.push(event),
     syncGoalEvent: event => calls.push(['goal', event]),
@@ -221,6 +222,7 @@ test('only Clock Mode accepts tablet Start/Stop actions', () => {
     setPeriodController: () => calls.push('period'),
     setIsClockRunning: value => calls.push(value ? 'running' : 'stopped'),
     parseClockDisplayToMs: () => 17 * 60 * 1000,
+    getSessionPeriodDurationSeconds: () => 17 * 60,
     penaltyClockPrevRemainingMsRef: { current: null },
     penaltyClockCarryMsRef: { current: 0 },
     gameClock: {

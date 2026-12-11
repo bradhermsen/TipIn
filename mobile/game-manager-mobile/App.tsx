@@ -505,6 +505,7 @@ type SessionState = {
   gameMode?: GameMode;
   gameModeConfirmed?: boolean;
   gameModeLocked?: boolean;
+  periodDurationsSeconds?: Record<number, number>;
 };
 
 export function lockSessionGameMode(session: SessionState, gatewayEnabled: boolean): SessionState {
@@ -1144,6 +1145,38 @@ function getPeriodLengthMinutes(periodLengthLabel: string): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 17;
 }
 
+function getRuntimePeriodDurationSeconds(
+  period: number,
+  scheduledPeriodSeconds: number,
+  periodDurationsSeconds: Record<number, number> = {},
+) {
+  const explicitDuration = periodDurationsSeconds[period];
+  if (Number.isFinite(explicitDuration) && explicitDuration > 0) {
+    return explicitDuration;
+  }
+
+  const firstRelatedPeriod = period <= 3 ? 1 : 4;
+  for (let candidate = period - 1; candidate >= firstRelatedPeriod; candidate -= 1) {
+    const priorDuration = periodDurationsSeconds[candidate];
+    if (Number.isFinite(priorDuration) && priorDuration > 0) {
+      return priorDuration;
+    }
+  }
+
+  return Math.max(1, scheduledPeriodSeconds);
+}
+
+function getSessionPeriodDurationSeconds(
+  session: Pick<SessionState, "periodLength" | "periodDurationsSeconds">,
+  period: number,
+) {
+  return getRuntimePeriodDurationSeconds(
+    period,
+    getPeriodLengthMinutes(session.periodLength) * 60,
+    session.periodDurationsSeconds,
+  );
+}
+
 export function computeElapsedTime(
   periodLengthMinutes: number,
   clockRemaining: string,
@@ -1343,13 +1376,13 @@ function buildEventPreview(
 function buildEventTimeContext(
   period: number,
   clockRemaining: string,
-  periodLength: string,
+  periodDurationSeconds: number,
 ): EventTimeContext {
   return {
     period,
     clockRemaining,
     timeInPeriod: computeElapsedTime(
-      getPeriodLengthMinutes(periodLength),
+      periodDurationSeconds / 60,
       clockRemaining,
     ),
   };
@@ -1523,20 +1556,50 @@ function findLinkedPenaltyPartner(
 function absoluteGameSeconds(
   period: number,
   clockRemainingSeconds: number,
-  periodLengthSeconds: number,
+  scheduledPeriodSeconds: number,
+  periodDurationsSeconds: Record<number, number> = {},
 ) {
-  return period * periodLengthSeconds - clockRemainingSeconds;
+  let elapsedSeconds = 0;
+  for (let currentPeriod = 1; currentPeriod < period; currentPeriod += 1) {
+    elapsedSeconds += getRuntimePeriodDurationSeconds(
+      currentPeriod,
+      scheduledPeriodSeconds,
+      periodDurationsSeconds,
+    );
+  }
+  return (
+    elapsedSeconds +
+    getRuntimePeriodDurationSeconds(
+      period,
+      scheduledPeriodSeconds,
+      periodDurationsSeconds,
+    ) -
+    clockRemainingSeconds
+  );
 }
 
 function gamePointFromAbsoluteSeconds(
   absoluteSeconds: number,
-  periodLengthSeconds: number,
+  scheduledPeriodSeconds: number,
+  periodDurationsSeconds: Record<number, number> = {},
 ) {
-  const period = Math.floor(absoluteSeconds / periodLengthSeconds) + 1;
-  return {
-    period,
-    clockRemainingSeconds: period * periodLengthSeconds - absoluteSeconds,
-  };
+  let remainingSeconds = Math.max(0, absoluteSeconds);
+  for (let period = 1; period <= 12; period += 1) {
+    if (period >= 4 && !periodDurationsSeconds[period]) return null;
+    const durationSeconds = getRuntimePeriodDurationSeconds(
+      period,
+      scheduledPeriodSeconds,
+      periodDurationsSeconds,
+    );
+    if (remainingSeconds <= durationSeconds) {
+      return {
+        period,
+        clockRemainingSeconds: durationSeconds - remainingSeconds,
+      };
+    }
+    remainingSeconds -= durationSeconds;
+  }
+  return null;
 }
 
 function penaltyTotalSeconds(
@@ -1559,12 +1622,13 @@ function derivePenaltyRemainingSeconds(
   >,
   currentPeriod: number,
   currentClockRemainingSeconds: number,
-  periodLengthSeconds: number,
+  scheduledPeriodSeconds: number,
+  periodDurationsSeconds: Record<number, number> = {},
 ) {
   if (
     penalty.startPeriod == null ||
     penalty.startClockRemainingSeconds == null ||
-    periodLengthSeconds <= 0
+    scheduledPeriodSeconds <= 0
   ) {
     return penalty.remainingSeconds;
   }
@@ -1573,12 +1637,14 @@ function derivePenaltyRemainingSeconds(
     absoluteGameSeconds(
       currentPeriod,
       currentClockRemainingSeconds,
-      periodLengthSeconds,
+      scheduledPeriodSeconds,
+      periodDurationsSeconds,
     ) -
     absoluteGameSeconds(
       penalty.startPeriod,
       penalty.startClockRemainingSeconds,
-      periodLengthSeconds,
+      scheduledPeriodSeconds,
+      periodDurationsSeconds,
     );
   return Math.max(0, Math.min(total, total - servedSeconds));
 }
@@ -1587,7 +1653,8 @@ function computePenaltyReleaseAbsoluteSeconds(
   penalty: ActivePenalty,
   allPenalties: ActivePenalty[],
   currentAbsoluteSeconds: number,
-  periodLengthSeconds: number,
+  scheduledPeriodSeconds: number,
+  periodDurationsSeconds: Record<number, number>,
   visited: Set<string>,
 ): number | null {
   const total = penaltyTotalSeconds(penalty);
@@ -1599,7 +1666,8 @@ function computePenaltyReleaseAbsoluteSeconds(
       absoluteGameSeconds(
         penalty.startPeriod,
         penalty.startClockRemainingSeconds,
-        periodLengthSeconds,
+        scheduledPeriodSeconds,
+        periodDurationsSeconds,
       ) + total
     );
   }
@@ -1613,7 +1681,8 @@ function computePenaltyReleaseAbsoluteSeconds(
         blocker,
         allPenalties,
         currentAbsoluteSeconds,
-        periodLengthSeconds,
+        scheduledPeriodSeconds,
+        periodDurationsSeconds,
         visited,
       );
       if (blockerRelease != null) {
@@ -1629,9 +1698,10 @@ function buildPenaltyReleaseLabel(
   allPenalties: ActivePenalty[],
   currentPeriod: number,
   currentClockRemainingSeconds: number,
-  periodLengthSeconds: number,
+  scheduledPeriodSeconds: number,
+  periodDurationsSeconds: Record<number, number> = {},
 ) {
-  if (periodLengthSeconds <= 0) return null;
+  if (scheduledPeriodSeconds <= 0) return null;
   if (penalty.remainingSeconds <= 0) return null;
 
   // Anchored penalties have a release point that is fixed in game time, so the
@@ -1639,27 +1709,30 @@ function buildPenaltyReleaseLabel(
   const currentAbsoluteSeconds = absoluteGameSeconds(
     currentPeriod,
     Math.max(0, currentClockRemainingSeconds),
-    periodLengthSeconds,
+    scheduledPeriodSeconds,
+    periodDurationsSeconds,
   );
   const releaseAbsoluteSeconds = computePenaltyReleaseAbsoluteSeconds(
     penalty,
     allPenalties,
     currentAbsoluteSeconds,
-    periodLengthSeconds,
+    scheduledPeriodSeconds,
+    periodDurationsSeconds,
     new Set(),
   );
   if (releaseAbsoluteSeconds == null) return null;
 
-  const onPeriodBoundary =
-    releaseAbsoluteSeconds > 0 &&
-    releaseAbsoluteSeconds % periodLengthSeconds === 0;
-  const releasePeriod = onPeriodBoundary
-    ? releaseAbsoluteSeconds / periodLengthSeconds
-    : Math.floor(releaseAbsoluteSeconds / periodLengthSeconds) + 1;
+  const releasePoint = gamePointFromAbsoluteSeconds(
+    releaseAbsoluteSeconds,
+    scheduledPeriodSeconds,
+    periodDurationsSeconds,
+  );
+  if (!releasePoint) {
+    return currentPeriod === 3 ? "Carries into OT" : "Carries into next period";
+  }
+  const releasePeriod = releasePoint.period;
   if (releasePeriod < 1 || releasePeriod > currentPeriod + 8) return null;
-  const releaseClockSeconds = onPeriodBoundary
-    ? 0
-    : releasePeriod * periodLengthSeconds - releaseAbsoluteSeconds;
+  const releaseClockSeconds = releasePoint.clockRemainingSeconds;
 
   const releaseClock = formatSecondsToClock(releaseClockSeconds);
   return releasePeriod === currentPeriod
@@ -2516,6 +2589,7 @@ export default function App() {
       session.period,
       Math.ceil(gameClock.remainingTimeMs / 1000),
       getPeriodLengthMinutes(session.periodLength) * 60,
+      session.periodDurationsSeconds,
     );
     return label ? ` (${label})` : "";
   }
@@ -2704,9 +2778,8 @@ export default function App() {
   useEffect(() => {
     if (gameClock.remainingTimeMs > 0) {
       periodExpiryHandledRef.current = false;
-      if (gameMode === "clock" && periodController.state === "IN_PROGRESS") officialClockArmedRef.current = true;
     }
-  }, [gameClock.remainingTimeMs, periodController.state, gameMode]);
+  }, [gameClock.remainingTimeMs]);
 
   useEffect(() => {
     gameClockControlsRef.current = {
@@ -3351,15 +3424,27 @@ export default function App() {
     const nextClock = buildClockDisplayFromGatewayPayload(payload);
     if (!nextClock) return;
 
-    const periodDurationMs =
-      getPeriodLengthMinutes(sessionPeriodLengthRef.current) * 60 * 1000;
     const nextRemainingMs = parseClockDisplayToMs(nextClock);
     const nextClockSeconds = parseClockToSeconds(nextClock);
-    if (periodControllerStateRef.current === "IN_PROGRESS" && nextRemainingMs > 0) {
-      officialClockArmedRef.current = true;
-    }
     const payloadClockRunning =
       typeof payload.clockRunning === "boolean" ? payload.clockRunning : null;
+    const shouldCapturePeriodDuration =
+      periodControllerStateRef.current === "IN_PROGRESS" &&
+      !officialClockArmedRef.current &&
+      nextClockSeconds > 0;
+    const capturedDurationSeconds =
+      payloadClockRunning === true
+        ? Math.ceil(nextClockSeconds / 60) * 60
+        : nextClockSeconds;
+    const periodDurationMs =
+      (shouldCapturePeriodDuration
+        ? capturedDurationSeconds
+        : sessionRef.current
+          ? getSessionPeriodDurationSeconds(
+              sessionRef.current,
+              sessionPeriodRef.current,
+            )
+          : getPeriodLengthMinutes(sessionPeriodLengthRef.current) * 60) * 1000;
 
     gatewayLastClockSecondsRef.current = nextClockSeconds;
 
@@ -3370,9 +3455,18 @@ export default function App() {
       if (prev.clock !== nextClock) {
         patch.clock = nextClock;
       }
+      if (shouldCapturePeriodDuration) {
+        patch.periodDurationsSeconds = {
+          ...prev.periodDurationsSeconds,
+          [prev.period]: capturedDurationSeconds,
+        };
+      }
 
       return Object.keys(patch).length > 0 ? { ...prev, ...patch } : prev;
     });
+    if (shouldCapturePeriodDuration) {
+      officialClockArmedRef.current = true;
+    }
 
     gameClockControlsRef.current.setDuration(periodDurationMs);
     gameClockControlsRef.current.syncPausedRemaining(
@@ -3782,7 +3876,7 @@ export default function App() {
     if (!session || stage !== "gameDashboard" || isBasicMode) return;
 
     const periodDurationMs =
-      getPeriodLengthMinutes(session.periodLength) * 60 * 1000;
+      getSessionPeriodDurationSeconds(session, session.period) * 1000;
     gameClock.setDuration(periodDurationMs);
 
     if (!isClockRunning && !isScoreboardClockSyncActive) {
@@ -3793,6 +3887,7 @@ export default function App() {
     stage,
     session?.period,
     session?.periodLength,
+    session?.periodDurationsSeconds,
     isClockRunning,
     isScoreboardClockSyncActive,
     isBasicMode,
@@ -3803,13 +3898,15 @@ export default function App() {
       stage !== "gameDashboard" ||
       periodController.state !== "IN_PROGRESS" ||
       isBasicMode ||
-      !session
+      !session ||
+      !officialClockArmedRef.current
     ) {
       return;
     }
 
     const periodLengthSeconds =
       getPeriodLengthMinutes(session.periodLength) * 60;
+    const periodDurationsSeconds = session.periodDurationsSeconds;
     const currentPeriod = session.period;
     const clockSeconds = Math.ceil(gameClock.remainingTimeMs / 1000);
 
@@ -3828,6 +3925,7 @@ export default function App() {
                 currentPeriod,
                 clockSeconds,
                 periodLengthSeconds,
+                periodDurationsSeconds,
               )
             : 0;
           if (blocker && blockerRemaining > 0) {
@@ -3850,10 +3948,13 @@ export default function App() {
                       blocker.startPeriod,
                       blocker.startClockRemainingSeconds,
                       periodLengthSeconds,
+                      periodDurationsSeconds,
                     ) + penaltyTotalSeconds(blocker),
                     periodLengthSeconds,
+                    periodDurationsSeconds,
                   )
                 : { period: currentPeriod, clockRemainingSeconds: clockSeconds };
+            if (!releasePoint) return penalty;
             anchored = {
               ...penalty,
               startPeriod: releasePoint.period,
@@ -3882,6 +3983,7 @@ export default function App() {
           currentPeriod,
           clockSeconds,
           periodLengthSeconds,
+          periodDurationsSeconds,
         );
         if (anchored === penalty && remaining === penalty.remainingSeconds) {
           return penalty;
@@ -3897,7 +3999,9 @@ export default function App() {
     gameClock.remainingTimeMs,
     session?.period,
     session?.periodLength,
+    session?.periodDurationsSeconds,
     isBasicMode,
+    isClockRunning,
     activePenalties,
   ]);
 
@@ -4279,6 +4383,7 @@ export default function App() {
     setGameStartedAtIso(snapshot.gameStartedAtIso ?? null);
     const restoredPeriod = restorePeriodController(snapshot.periodController, snapshot.gameStartedAtIso, snapshot.session.period);
     periodControllerStateRef.current = restoredPeriod.state;
+    officialClockArmedRef.current = restoredPeriod.state === "IN_PROGRESS";
     setPeriodController(restoredPeriod);
     setGameHasEnded(false);
     setStage("gameDashboard");
@@ -4326,7 +4431,8 @@ export default function App() {
       };
     }
 
-    const periodLengthMinutes = getPeriodLengthMinutes(session.periodLength);
+    const periodLengthMinutes =
+      getSessionPeriodDurationSeconds(session, session.period) / 60;
     return {
       period: session.period,
       clockRemaining: session.clock,
@@ -4341,7 +4447,9 @@ export default function App() {
     lastStoppageEventTimeRef.current = buildEventTimeContext(
       period,
       clockRemaining,
-      sessionRef.current?.periodLength ?? "17",
+      sessionRef.current
+        ? getSessionPeriodDurationSeconds(sessionRef.current, period)
+        : 17 * 60,
     );
     setStoppageEntryGrace(null);
   }
@@ -5225,7 +5333,7 @@ export default function App() {
     const currentTime = buildEventTimeContext(
       session.period,
       session.clock,
-      session.periodLength,
+      getSessionPeriodDurationSeconds(session, session.period),
     );
     const eventTime = isClockRunning
       ? selectEventTimeContext(currentTime, stoppageEntryGrace, Date.now())
@@ -5257,7 +5365,10 @@ export default function App() {
     if (!session || !goalModal || !nextGame?.gameId) return;
     const usesEditableEventTime = isBasicMode || isPeriodEndPending;
     const elapsed = usesEditableEventTime
-      ? basicEventElapsedTime(getPeriodLengthMinutes(session.periodLength), goalModal.clockRemaining)
+      ? basicEventElapsedTime(
+          getSessionPeriodDurationSeconds(session, goalModal.period) / 60,
+          goalModal.clockRemaining,
+        )
       : goalModal.timeInPeriod;
     if (usesEditableEventTime && (!elapsed || !Number.isInteger(goalModal.period) || goalModal.period < 1)) {
       setGoalModalError("Enter a valid period and clock time remaining (MM:SS) within the period length.");
@@ -5418,7 +5529,7 @@ export default function App() {
     const currentTime = buildEventTimeContext(
       session.period,
       session.clock,
-      session.periodLength,
+      getSessionPeriodDurationSeconds(session, session.period),
     );
     const eventTime = isClockRunning
       ? selectEventTimeContext(currentTime, stoppageEntryGrace, Date.now())
@@ -5474,7 +5585,8 @@ export default function App() {
     if (!session || !canControlGame(session.role)) return;
     if (isClockRunning && !isRunningTimeActive) return;
 
-    const periodLengthMinutes = getPeriodLengthMinutes(session.periodLength);
+    const periodLengthMinutes =
+      getSessionPeriodDurationSeconds(session, session.period) / 60;
     const elapsed = computeElapsedTime(periodLengthMinutes, session.clock);
 
     setTimeoutModal({
@@ -5587,7 +5699,18 @@ export default function App() {
     const scheduledSeconds = getPeriodLengthMinutes(session.periodLength) * 60;
     const scheduledMs = scheduledSeconds * 1000;
     gameClock.syncPausedRemaining(scheduledMs, scheduledMs);
-    updateSession({ clock: formatSecondsToClock(scheduledSeconds) });
+    updateSession({
+      clock: formatSecondsToClock(scheduledSeconds),
+      ...(periodController.state === "IN_PROGRESS" &&
+      !officialClockArmedRef.current
+        ? {
+            periodDurationsSeconds: {
+              ...session.periodDurationsSeconds,
+              [session.period]: scheduledSeconds,
+            },
+          }
+        : {}),
+    });
     setClockModalMinutes(Math.floor(scheduledSeconds / 60));
     setClockModalSeconds(scheduledSeconds % 60);
   }
@@ -5672,11 +5795,28 @@ export default function App() {
   function applyManualClockAdjustment() {
     if (!session) return;
     const nextSeconds = Math.max(0, clockModalMinutes * 60 + clockModalSeconds);
+    const isSettingPeriodDuration =
+      periodController.state === "IN_PROGRESS" &&
+      !officialClockArmedRef.current &&
+      nextSeconds > 0;
+    const periodDurationSeconds = isSettingPeriodDuration
+      ? nextSeconds
+      : getSessionPeriodDurationSeconds(session, session.period);
     gameClock.syncPausedRemaining(
       nextSeconds * 1000,
-      getPeriodLengthMinutes(session.periodLength) * 60 * 1000,
+      periodDurationSeconds * 1000,
     );
-    updateSession({ clock: formatSecondsToClock(nextSeconds) });
+    updateSession({
+      clock: formatSecondsToClock(nextSeconds),
+      ...(isSettingPeriodDuration
+        ? {
+            periodDurationsSeconds: {
+              ...session.periodDurationsSeconds,
+              [session.period]: nextSeconds,
+            },
+          }
+        : {}),
+    });
     setShowClockModal(false);
   }
 
@@ -5684,7 +5824,10 @@ export default function App() {
     if (!session || !penaltyModal || !nextGame?.gameId) return;
     const usesEditableEventTime = isBasicMode || isPeriodEndPending;
     const elapsed = usesEditableEventTime
-      ? basicEventElapsedTime(getPeriodLengthMinutes(session.periodLength), penaltyModal.clockRemaining)
+      ? basicEventElapsedTime(
+          getSessionPeriodDurationSeconds(session, penaltyModal.period) / 60,
+          penaltyModal.clockRemaining,
+        )
       : penaltyModal.timeInPeriod;
     if (usesEditableEventTime && (!elapsed || !Number.isInteger(penaltyModal.period) || penaltyModal.period < 1)) {
       setPenaltyModalError("Enter a valid period and clock time remaining (MM:SS) within the period length.");
@@ -5963,7 +6106,7 @@ export default function App() {
     }
 
     const periodDurationMs =
-      getPeriodLengthMinutes(session.periodLength) * 60 * 1000;
+      getSessionPeriodDurationSeconds(session, session.period) * 1000;
 
     if (isClockRunning) {
       rememberStoppageEventTime(session.period, session.clock);
@@ -6046,6 +6189,7 @@ export default function App() {
   }
 
   function activateOfficialPeriod(period: number, preserveClock = false) {
+    if (!session) return;
     setIsPeriodEndPending(false);
     periodExpiryHandledRef.current = false;
     officialClockArmedRef.current = false;
@@ -6054,14 +6198,29 @@ export default function App() {
     setPeriodController({ state: "IN_PROGRESS", isOvertime: period >= 4 });
     setIntermissionSeconds(0);
     if (gameMode === "scoreboard") {
-      updateSession({ period });
+      const durationSeconds = getSessionPeriodDurationSeconds(session, period);
+      updateSession({
+        period,
+        periodDurationsSeconds: {
+          ...session.periodDurationsSeconds,
+          [period]: durationSeconds,
+        },
+      });
     } else {
-      const duration = getPeriodLengthMinutes(session!.periodLength) * 60 * 1000;
+      const durationSeconds = getSessionPeriodDurationSeconds(session, period);
+      const duration = durationSeconds * 1000;
       gameClock.pause();
-      const remaining = preserveClock ? parseClockDisplayToMs(session!.clock) : duration;
+      const remaining = preserveClock ? parseClockDisplayToMs(session.clock) : duration;
       gameClock.syncPausedRemaining(remaining, duration);
       setIsClockRunning(false);
-      updateSession({ period, clock: formatSecondsToClock(remaining / 1000) });
+      updateSession({
+        period,
+        clock: formatSecondsToClock(remaining / 1000),
+        periodDurationsSeconds: {
+          ...session.periodDurationsSeconds,
+          [period]: preserveClock ? remaining / 1000 : durationSeconds,
+        },
+      });
     }
   }
 
@@ -6319,8 +6478,9 @@ export default function App() {
       return;
     }
     const eventTimeSeconds = Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
-    const periodLengthSeconds =
-      getPeriodLengthMinutes(session?.periodLength ?? "") * 60;
+    const periodLengthSeconds = session
+      ? getSessionPeriodDurationSeconds(session, eventEditModal.period)
+      : 17 * 60;
     if (eventTimeSeconds > periodLengthSeconds) {
       setEventEditModalError(
         `Time cannot exceed ${formatSecondsToClock(periodLengthSeconds)}.`,
@@ -8004,9 +8164,8 @@ export default function App() {
 
     if (!isBasicMode && recordShotEvent && nextGame?.gameId) {
       if (delta === 1) {
-        const periodLengthMinutes = getPeriodLengthMinutes(
-          session.periodLength,
-        );
+        const periodLengthMinutes =
+          getSessionPeriodDurationSeconds(session, eventPeriod) / 60;
         const shotEvent: GameFeedEvent = {
           localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           gameId: nextGame.gameId,
@@ -8750,6 +8909,9 @@ export default function App() {
           getPeriodLengthMinutes(session.periodLength) * 60,
         ),
         period: 1,
+        periodDurationsSeconds: {
+          1: getPeriodLengthMinutes(session.periodLength) * 60,
+        },
       };
       const startedPeriodMs =
         getPeriodLengthMinutes(session.periodLength) * 60 * 1000;

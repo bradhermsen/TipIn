@@ -379,9 +379,14 @@ namespace TipInAPI.Services
                     throw new InvalidOperationException("The corrected scoresheet could not be generated.");
                 }
 
-                var body = $"A correction was made to the finalized TipIn scoresheet for {awayTeamName} vs {homeTeamName}.\n\n" +
-                           "Please replace the previously distributed scoresheet with the attached corrected version.\n\n" +
-                           $"Correction #{revision}\nUpdated: {DateTimeOffset.UtcNow:u}";
+                var updatedAtUtc = DateTimeOffset.UtcNow;
+                var body = $"Hello,\n\n" +
+                           $"An updated TipIn scoresheet is attached for the game between {awayTeamName} and {homeTeamName}.\n\n" +
+                           "This scoresheet includes a correction made after the game was finalized. " +
+                           "Please use the attached document as the official version and replace any previously distributed copies.\n\n" +
+                           $"Correction details\nRevision: {revision}\n" +
+                           $"Updated: {updatedAtUtc.ToString("MMMM d, yyyy 'at' h:mm tt 'UTC'", CultureInfo.InvariantCulture)}\n\n" +
+                           "Thank you,\nTipIn Scoring";
                 await _emailService.SendAsync(new EmailSendRequest
                 {
                     To = recipients.ToList(),

@@ -164,7 +164,8 @@ test('a post-goal minor can be explicitly served as a normal penalty', async () 
 test('penalty timers derive from game-clock anchors, eliminating drift across pauses and periods', () => {
   const c = load([
     'derivePenaltyRemainingSeconds', 'penaltyTotalSeconds',
-    'absoluteGameSeconds', 'gamePointFromAbsoluteSeconds', 'isPenaltyQueuedBehindActive',
+    'absoluteGameSeconds', 'gamePointFromAbsoluteSeconds', 'getRuntimePeriodDurationSeconds',
+    'isPenaltyQueuedBehindActive',
   ]);
   const L = 17 * 60;
   const minor = { durationMinutes: 2, startPeriod: 1, startClockRemainingSeconds: 600, remainingSeconds: 120 };
@@ -187,12 +188,54 @@ test('penalty timers derive from game-clock anchors, eliminating drift across pa
   assert.equal(c.isPenaltyQueuedBehindActive({ queuedBehindPenaltyId: 'minor' }, []), false);
 
   assert.match(text, /derivePenaltyRemainingSeconds\(\s*anchored,/);
+  assert.match(text, /!officialClockArmedRef\.current/);
+});
+
+test('penalties retain their exact remaining time across operator-entered period durations', () => {
+  const c = load([
+    'derivePenaltyRemainingSeconds', 'penaltyTotalSeconds',
+    'absoluteGameSeconds', 'getRuntimePeriodDurationSeconds',
+  ]);
+  const scheduled = 17 * 60;
+
+  const regulationDurations = { 1: 15 * 60, 2: 15 * 60 };
+  const lateFirstPeriodMinor = {
+    durationMinutes: 2,
+    startPeriod: 1,
+    startClockRemainingSeconds: 30,
+    remainingSeconds: 120,
+  };
+  assert.equal(
+    c.derivePenaltyRemainingSeconds(lateFirstPeriodMinor, 2, 15 * 60, scheduled, regulationDurations),
+    90,
+  );
+  assert.equal(
+    c.derivePenaltyRemainingSeconds(lateFirstPeriodMinor, 2, 13 * 60 + 30, scheduled, regulationDurations),
+    0,
+  );
+
+  const overtimeDurations = { 1: scheduled, 2: scheduled, 3: scheduled, 4: 8 * 60 };
+  const lateThirdPeriodMinor = {
+    durationMinutes: 2,
+    startPeriod: 3,
+    startClockRemainingSeconds: 31,
+    remainingSeconds: 120,
+  };
+  assert.equal(
+    c.derivePenaltyRemainingSeconds(lateThirdPeriodMinor, 4, 8 * 60, scheduled, overtimeDurations),
+    89,
+  );
+  assert.equal(
+    c.derivePenaltyRemainingSeconds(lateThirdPeriodMinor, 4, 6 * 60 + 31, scheduled, overtimeDurations),
+    0,
+  );
 });
 
 test('penalty tiles show the game-clock release time, including period carryover and queued 2+10 chains', () => {
   const c = load([
     'buildPenaltyReleaseLabel', 'computePenaltyReleaseAbsoluteSeconds',
-    'absoluteGameSeconds', 'penaltyTotalSeconds', 'formatSecondsToClock', 'getPeriodLabel',
+    'absoluteGameSeconds', 'gamePointFromAbsoluteSeconds', 'getRuntimePeriodDurationSeconds',
+    'penaltyTotalSeconds', 'formatSecondsToClock', 'getPeriodLabel',
   ]);
   const L = 17 * 60;
   const minor = { id: 'minor', remainingSeconds: 120 };
@@ -201,14 +244,30 @@ test('penalty tiles show the game-clock release time, including period carryover
   const mis = { id: 'mis', remainingSeconds: 600, queuedBehindPenaltyId: 'minor' };
   assert.equal(c.buildPenaltyReleaseLabel(mis, [minor, mis], 1, 600, L), '15:00 2nd');
   const lateMajor = { id: 'major', remainingSeconds: 300 };
-  assert.equal(c.buildPenaltyReleaseLabel(lateMajor, [lateMajor], 3, 60, L), '13:00 OT1');
+  assert.equal(c.buildPenaltyReleaseLabel(lateMajor, [lateMajor], 3, 60, L), 'Carries into OT');
+  const overtimeMinor = {
+    id: 'ot-minor', durationMinutes: 2, startPeriod: 3,
+    startClockRemainingSeconds: 31, remainingSeconds: 89,
+  };
+  assert.equal(
+    c.buildPenaltyReleaseLabel(
+      overtimeMinor,
+      [overtimeMinor],
+      4,
+      8 * 60,
+      L,
+      { 1: L, 2: L, 3: L, 4: 8 * 60 },
+    ),
+    '06:31',
+  );
   assert.equal(c.buildPenaltyReleaseLabel({ id: 'x', remainingSeconds: 0 }, [], 1, 600, L), null);
 });
 
 test('anchored release labels stay fixed across clock frames instead of flickering, with exact 2+10 chains', () => {
   const c = load([
     'buildPenaltyReleaseLabel', 'computePenaltyReleaseAbsoluteSeconds',
-    'absoluteGameSeconds', 'penaltyTotalSeconds', 'formatSecondsToClock', 'getPeriodLabel',
+    'absoluteGameSeconds', 'gamePointFromAbsoluteSeconds', 'getRuntimePeriodDurationSeconds',
+    'penaltyTotalSeconds', 'formatSecondsToClock', 'getPeriodLabel',
   ]);
   const L = 17 * 60;
   const anchoredMinor = {
@@ -311,6 +370,7 @@ test('editing one half propagates player and time to its partner but keeps infra
       session: { periodLength: '17', homeTeam: 'Home', awayTeam: 'Away' },
       homeTeamId: 'home', awayTeamId: 'away',
       getPeriodLengthMinutes: () => 17,
+      getSessionPeriodDurationSeconds: () => 17 * 60,
       normalizePenaltyType: value => value,
       getPenaltyRule: penaltyRuleStub,
       getPenaltyDurationMinutes: type => penaltyRuleStub(type).durationMinutes,

@@ -63,6 +63,15 @@ penalty and survive recomputation. Penalties restored from older snapshots
 without anchors are re-anchored at the restored clock, preserving their
 remaining time.
 
+The scheduled period length is the initial clock default. Before a period's
+clock has run, an operator-entered clock value becomes that period's runtime
+duration. A corrected regulation duration carries forward as the default for
+the remaining regulation periods, while overtime durations are recorded from
+each overtime clock. Runtime durations are saved in the active-game snapshot.
+Penalty carryover sums those actual period durations, so changing from a
+17-minute regulation period to a 15-minute regulation period or an 8-minute
+overtime does not consume penalty time.
+
 Each penalty tile shows the game-clock time the player exits the box in
 parentheses after the countdown: a 2:00 minor taken at 10:00 reads
 `2:00 (08:00)`. When a penalty carries past the period, the release period is
@@ -70,6 +79,7 @@ appended: a 2:00 minor taken at 1:00 of the 1st reads `2:00 (16:00 2nd)`, and
 spills past the 3rd read `(… OT1)`. Queued 2+10 misconducts show their projected
 exit through the whole chain (minor plus misconduct). Projections update live —
 a power-play goal ending a minor early immediately moves every affected exit
-time. Projections assume overtime uses the same period length as regulation,
-and coincidental minors show the earliest possible exit (rules release those
-players at the first stoppage after expiry).
+time. Before an overtime duration is entered, a penalty that crosses regulation
+shows `Carries into OT`; after the overtime clock is set, the exact release clock
+is shown. Coincidental minors show the earliest possible exit (rules release
+those players at the first stoppage after expiry).

@@ -65,6 +65,7 @@ function editor(eventType = 'Penalty', fail = false) {
     eventFeed: [original], session: { periodLength: '17', homeTeam: 'Home', awayTeam: 'Away' },
     homeTeamId: 'home', awayTeamId: 'away',
     getPeriodLengthMinutes: () => 17, formatSecondsToClock: () => '12:00',
+    getSessionPeriodDurationSeconds: () => 17 * 60,
     normalizePenaltyType: value => value,
     getPenaltyRule: () => ({ durationMinutes: 2 }), getPenaltyDurationMinutes: () => 2,
     findPlayerName: (_team, id) => id, shouldAffectManpower: () => true,
