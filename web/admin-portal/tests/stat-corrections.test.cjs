@@ -61,6 +61,13 @@ test("correction validation requires an audit reason and recipients", () => {
   assert.match(validateDraft(noRecipients, game), /recipient/);
 });
 
+test("correction validation can defer the audit reason until final confirmation", () => {
+  const { validateDraft } = loadUi();
+  const payload = validPayload();
+  payload.reason = "";
+  assert.equal(validateDraft(payload, game, false), null);
+});
+
 test("correction validation rejects shots below period goals", () => {
   const { validateDraft } = loadUi();
   const payload = validPayload();

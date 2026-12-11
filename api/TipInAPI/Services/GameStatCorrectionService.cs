@@ -573,7 +573,7 @@ namespace TipInAPI.Services
                     penalty.SuspensionBehavior,
                     penalty.RequiresRefereeNotes,
                     penalty.ReviewRequired,
-                    penalty.GoalPenaltyDisposition,
+                    GoalPenaltyDisposition = CleanNullable(penalty.GoalPenaltyDisposition),
                     penalty.RelatedGoalClientEventId,
                     Source = "admin-correction"
                 });
@@ -716,7 +716,7 @@ namespace TipInAPI.Services
                     throw new GameStatCorrectionValidationException("Every penalty requires an infraction of 100 characters or fewer.");
                 if (penalty.DurationMinutes < 0 || penalty.DurationMinutes > 60)
                     throw new GameStatCorrectionValidationException("Penalty duration must be between 0 and 60 minutes.");
-                if (penalty.GoalPenaltyDisposition != null &&
+                if (!string.IsNullOrWhiteSpace(penalty.GoalPenaltyDisposition) &&
                     penalty.GoalPenaltyDisposition != "NoTimeServedDueToGoal" &&
                     penalty.GoalPenaltyDisposition != "ServedNormally")
                     throw new GameStatCorrectionValidationException("Penalty goal disposition is not supported.");

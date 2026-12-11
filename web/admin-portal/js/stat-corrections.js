@@ -37,11 +37,32 @@
             <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionSave">Save Correction &amp; Send Updated Scoresheet</button>
           </div>
         </div>
+      </div>
+      <div id="statCorrectionReasonOverlay" class="nf-modal-overlay stat-correction-reason-overlay">
+        <div class="nf-modal stat-correction-reason-modal" role="dialog" aria-modal="true" aria-labelledby="statCorrectionReasonTitle">
+          <div class="nf-modal-header">
+            <h2 id="statCorrectionReasonTitle">Reason for Correction</h2>
+            <button type="button" class="modal-close" id="statCorrectionReasonClose" aria-label="Close">×</button>
+          </div>
+          <div class="nf-modal-body">
+            <label for="statCorrectionReason"><strong>Why is the official game record being changed?</strong></label>
+            <textarea id="statCorrectionReason" class="nf-input" rows="4" minlength="10" maxlength="500" placeholder="Explain why the official record is being changed."></textarea>
+            <div class="stat-help">Required, 10–500 characters. This reason is stored in the permanent audit history.</div>
+            <div id="statCorrectionReasonStatus" class="stat-correction-reason-status" role="status"></div>
+          </div>
+          <div class="nf-modal-footer">
+            <button type="button" class="nf-btn nf-btn-secondary" id="statCorrectionReasonCancel">Back</button>
+            <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionReasonSubmit">Continue &amp; Send Updated Scoresheet</button>
+          </div>
+        </div>
       </div>`,
     );
     document.getElementById("statCorrectionClose").onclick = close;
     document.getElementById("statCorrectionCancel").onclick = close;
-    document.getElementById("statCorrectionSave").onclick = save;
+    document.getElementById("statCorrectionSave").onclick = openReasonDialog;
+    document.getElementById("statCorrectionReasonClose").onclick = closeReasonDialog;
+    document.getElementById("statCorrectionReasonCancel").onclick = closeReasonDialog;
+    document.getElementById("statCorrectionReasonSubmit").onclick = save;
     document.getElementById("statCorrectionBody").addEventListener("click", handleClick);
   }
 
@@ -223,12 +244,6 @@
       </section>
 
       <section class="stat-correction-section">
-        <label for="statCorrectionReason"><strong>Correction reason</strong></label>
-        <textarea id="statCorrectionReason" class="nf-input" rows="3" minlength="10" maxlength="500" placeholder="Explain why the official record is being changed.">${escapeHtml(draft.correctionReason || "")}</textarea>
-        <div class="stat-help">Required, 10–500 characters. This reason is stored in the permanent audit history.</div>
-      </section>
-
-      <section class="stat-correction-section">
         <h3>Correction History</h3>
         ${renderHistory()}
       </section>`;
@@ -252,7 +267,7 @@
       row.querySelectorAll("[data-field]").forEach((input) => {
         const field = input.dataset.field;
         if (["period", "durationMinutes", "timeInNetSeconds", "goalsAgainstEstimate"].includes(field)) item[field] = Number(input.value);
-        else if (field.endsWith("Id")) item[field] = input.value || null;
+        else if (field.endsWith("Id") || field === "goalPenaltyDisposition") item[field] = input.value || null;
         else item[field] = input.value;
       });
       if (item.shotsAgainstByPeriod) {
@@ -332,8 +347,8 @@
       .filter((value, index, list) => list.indexOf(value) === index);
   }
 
-  function validateDraft(payload, game = editor) {
-    if (payload.reason.trim().length < 10 || payload.reason.trim().length > 500) {
+  function validateDraft(payload, game = editor, requireReason = true) {
+    if (requireReason && (payload.reason.trim().length < 10 || payload.reason.trim().length > 500)) {
       return "Correction reason must be between 10 and 500 characters.";
     }
     if (!payload.recipients.length) return "At least one scoresheet recipient is required.";
@@ -361,8 +376,7 @@
     return null;
   }
 
-  async function save() {
-    syncDraftFromDom();
+  function buildPayload() {
     const reason = draft.correctionReason || "";
     const recipients = editor.recipientHistoryAvailable
       ? [...editor.recipients, ...parseEmails(draft.recipientText)]
@@ -373,7 +387,7 @@
       goalie.savesEstimate = Math.max(0, total - Number(goalie.goalsAgainstEstimate || 0));
       goalie.savePctEstimate = total > 0 ? goalie.savesEstimate / total : 0;
     });
-    const payload = {
+    return {
       expectedRevision: editor.revision,
       reason,
       recipients: [...new Set(recipients)],
@@ -383,17 +397,41 @@
       awayShots: draft.awayShots,
       goalies: draft.goalies,
     };
-    const error = validateDraft(payload);
+  }
+
+  function openReasonDialog() {
+    syncDraftFromDom();
+    const error = validateDraft(buildPayload(), editor, false);
     if (error) return showStatus(error, true);
+    showStatus("");
+    const reason = document.getElementById("statCorrectionReason");
+    reason.value = draft.correctionReason || "";
+    showReasonStatus("");
+    document.getElementById("statCorrectionReasonOverlay").classList.add("active");
+    reason.focus();
+  }
+
+  function closeReasonDialog() {
+    const reason = document.getElementById("statCorrectionReason");
+    if (draft && reason) draft.correctionReason = reason.value;
+    document.getElementById("statCorrectionReasonOverlay")?.classList.remove("active");
+    showReasonStatus("");
+  }
+
+  async function save() {
+    syncDraftFromDom();
+    const payload = buildPayload();
+    const error = validateDraft(payload);
+    if (error) return showReasonStatus(error, true);
     const homeGoals = payload.goals.filter((goal) => goal.teamId === editor.homeTeamId).length;
     const awayGoals = payload.goals.filter((goal) => goal.teamId === editor.awayTeamId).length;
     if (!window.confirm(
       `You are about to modify a finalized game.\n\nFinal score: ${editor.awayTeamName} ${awayGoals} – ${editor.homeTeamName} ${homeGoals}\nThe corrected scoresheet will be sent to ${payload.recipients.length} recipient(s).\n\nContinue?`,
     )) return;
 
-    const saveButton = document.getElementById("statCorrectionSave");
+    const saveButton = document.getElementById("statCorrectionReasonSubmit");
     saveButton.disabled = true;
-    showStatus("Saving official correction…");
+    showReasonStatus("Saving official correction…");
     try {
       const response = await authFetch(`/games/${gameId}/stat-corrections`, {
         method: "POST",
@@ -407,10 +445,11 @@
       } else {
         showMessage(`Game statistics corrected, but email failed: ${result.emailError || "Unknown error"}`, "error");
       }
+      closeReasonDialog();
       await open(gameId);
     } catch (error) {
       console.error("Failed to correct finalized game stats:", error);
-      showStatus(error.message || "Failed to save correction.", true);
+      showReasonStatus(error.message || "Failed to save correction.", true);
     } finally {
       saveButton.disabled = false;
     }
@@ -449,6 +488,13 @@
     status.classList.toggle("error", isError);
   }
 
+  function showReasonStatus(message, isError = false) {
+    const status = document.getElementById("statCorrectionReasonStatus");
+    if (!status) return;
+    status.textContent = message || "";
+    status.classList.toggle("error", isError);
+  }
+
   async function open(id) {
     if (!Auth.hasRole(window.ROLES.SuperAdmin)) {
       showMessage("Only SuperAdmin can correct finalized game statistics.", "error");
@@ -478,6 +524,7 @@
   }
 
   function close() {
+    closeReasonDialog();
     document.getElementById("statCorrectionOverlay")?.classList.remove("active");
     document.body.classList.remove("modal-open");
     editor = null;

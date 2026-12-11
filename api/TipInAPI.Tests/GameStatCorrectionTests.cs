@@ -38,7 +38,24 @@ namespace TipInAPI.Tests
                 {
                     new GameStatGoalResponse(null, db.HostTeamId, scorerId, null, null, 1, "12:30", "EV")
                 },
-                Penalties = Array.Empty<GameStatPenaltyResponse>(),
+                Penalties = new[]
+                {
+                    new GameStatPenaltyResponse(
+                        null,
+                        db.HostTeamId,
+                        scorerId,
+                        "Tripping",
+                        2,
+                        "Minor",
+                        1,
+                        "10:00",
+                        null,
+                        null,
+                        false,
+                        false,
+                        "",
+                        null)
+                },
                 HomeShots = new GameStatPeriodShotsResponse(1, 0, 0, 0),
                 AwayShots = new GameStatPeriodShotsResponse(0, 0, 0, 0),
                 Goalies = Array.Empty<GameStatGoalieResponse>()
@@ -59,6 +76,7 @@ namespace TipInAPI.Tests
             Assert.NotNull(editor);
             Assert.Equal(1, editor.Revision);
             Assert.Single(editor.Goals);
+            Assert.Null(Assert.Single(editor.Penalties).GoalPenaltyDisposition);
 
             await Assert.ThrowsAsync<GameStatCorrectionConflictException>(() =>
                 service.ApplyAsync(gameId, db.HostAdminId, request, CancellationToken.None));

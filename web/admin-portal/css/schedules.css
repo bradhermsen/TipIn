@@ -510,6 +510,33 @@
   z-index: 12000;
 }
 
+.stat-correction-reason-overlay {
+  z-index: 12010;
+}
+
+.stat-correction-reason-modal {
+  width: min(92vw, 560px);
+  max-width: 560px;
+}
+
+.stat-correction-reason-modal .nf-modal-body {
+  display: grid;
+  gap: 10px;
+}
+
+.stat-correction-reason-modal .nf-input {
+  width: 100%;
+  margin: 0;
+}
+
+.stat-correction-reason-status {
+  min-height: 1.25em;
+}
+
+.stat-correction-reason-status.error {
+  color: #ff9a9a;
+}
+
 .stat-correction-modal {
   width: min(96vw, 1100px);
   max-width: 1100px;
