@@ -20,7 +20,6 @@ function loadUi() {
 function validPayload() {
   return {
     reason: "Official scorer corrected the goal.",
-    recipients: ["coach@example.com"],
     goals: [
       {
         teamId: "home",
@@ -50,15 +49,33 @@ test("recipient parser normalizes and deduplicates addresses", () => {
   );
 });
 
-test("correction validation requires an audit reason and recipients", () => {
+test("recipient list keeps original recipients and adds normalized addresses", () => {
+  const { buildRecipientList } = loadUi();
+  assert.deepEqual(
+    Array.from(buildRecipientList(
+      ["Coach@Example.com"],
+      "media@example.com; coach@example.com",
+      true,
+    )),
+    ["coach@example.com", "media@example.com"],
+  );
+  assert.deepEqual(
+    Array.from(buildRecipientList(
+      ["ignored@example.com"],
+      "recovered@example.com",
+      false,
+    )),
+    ["recovered@example.com"],
+  );
+});
+
+test("correction validation requires an audit reason but not recipients", () => {
   const { validateDraft } = loadUi();
   const shortReason = validPayload();
   shortReason.reason = "fix";
   assert.match(validateDraft(shortReason, game), /between 10 and 500/);
 
-  const noRecipients = validPayload();
-  noRecipients.recipients = [];
-  assert.match(validateDraft(noRecipients, game), /recipient/);
+  assert.equal(validateDraft(validPayload(), game), null);
 });
 
 test("correction validation can defer the audit reason until final confirmation", () => {

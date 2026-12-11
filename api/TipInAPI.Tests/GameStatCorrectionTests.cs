@@ -26,6 +26,14 @@ namespace TipInAPI.Tests
                 VALUES
                     (NEWID(), @TeamId, @PlayerId, 18, NULL, 1, SYSUTCDATETIME(), SYSUTCDATETIME());",
                 new { TeamId = db.HostTeamId, PlayerId = scorerId });
+            conn.Execute(@"
+                INSERT INTO GameScoresheetDeliveries
+                    (DeliveryId, GameId, CorrectionId, DeliveryType, RecipientsJson, Subject,
+                     Status, ActorUserId, RequestedAtUtc, SentAtUtc)
+                VALUES
+                    (NEWID(), @GameId, NULL, 'Initial', '[""coach@example.test""]', 'Initial',
+                     'Sent', @ActorUserId, SYSUTCDATETIME(), SYSUTCDATETIME());",
+                new { GameId = gameId, ActorUserId = db.HostAdminId });
 
             var email = new RecordingEmailService();
             var service = new GameStatCorrectionService(db.Factory, email, new StubReportService(gameId));
@@ -33,7 +41,6 @@ namespace TipInAPI.Tests
             {
                 ExpectedRevision = 0,
                 Reason = "Official scorer confirmed player eighteen.",
-                Recipients = new[] { "coach@example.test" },
                 Goals = new[]
                 {
                     new GameStatGoalResponse(null, db.HostTeamId, scorerId, null, null, 1, "12:30", "EV")
@@ -65,12 +72,32 @@ namespace TipInAPI.Tests
 
             Assert.Equal(1, result.Revision);
             Assert.Equal(1, result.HomeGoals);
-            Assert.True(result.EmailSent);
-            Assert.Single(email.Messages);
+            Assert.False(result.EmailRequested);
+            Assert.False(result.EmailSent);
+            Assert.Empty(email.Messages);
             Assert.Equal(1, conn.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM GameGoals WHERE GameId=@GameId", new { GameId = gameId }));
+            Assert.Equal("NotSent", conn.ExecuteScalar<string>(
+                "SELECT NotificationStatus FROM GameStatCorrections WHERE GameId=@GameId", new { GameId = gameId }));
+
+            var emailResult = await service.SendEmailAsync(
+                gameId,
+                result.CorrectionId,
+                db.HostAdminId,
+                new[] { "coach@example.test" },
+                CancellationToken.None);
+
+            Assert.True(emailResult.EmailSent);
+            Assert.Single(email.Messages);
             Assert.Equal("Sent", conn.ExecuteScalar<string>(
                 "SELECT NotificationStatus FROM GameStatCorrections WHERE GameId=@GameId", new { GameId = gameId }));
+            await Assert.ThrowsAsync<GameStatCorrectionValidationException>(() =>
+                service.SendEmailAsync(
+                    gameId,
+                    result.CorrectionId,
+                    db.HostAdminId,
+                    new[] { "other@example.test" },
+                    CancellationToken.None));
 
             var editor = await service.GetEditorAsync(gameId, CancellationToken.None);
             Assert.NotNull(editor);

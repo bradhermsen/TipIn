@@ -2,6 +2,7 @@
   let editor = null;
   let draft = null;
   let gameId = null;
+  let hasUnsavedChanges = false;
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -34,7 +35,8 @@
           <div class="nf-modal-footer stat-correction-footer">
             <span id="statCorrectionStatus" role="status"></span>
             <button type="button" class="nf-btn nf-btn-secondary" id="statCorrectionCancel">Cancel</button>
-            <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionSave">Save Correction &amp; Send Updated Scoresheet</button>
+            <button type="button" class="nf-btn nf-btn-secondary" id="statCorrectionSave">Save</button>
+            <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionSendUpdate">Send Update</button>
           </div>
         </div>
       </div>
@@ -52,7 +54,21 @@
           </div>
           <div class="nf-modal-footer">
             <button type="button" class="nf-btn nf-btn-secondary" id="statCorrectionReasonCancel">Back</button>
-            <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionReasonSubmit">Continue &amp; Send Updated Scoresheet</button>
+            <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionReasonSubmit">Save</button>
+          </div>
+        </div>
+      </div>
+      <div id="statCorrectionSendOverlay" class="nf-modal-overlay stat-correction-send-overlay">
+        <div class="nf-modal stat-correction-send-modal" role="dialog" aria-modal="true" aria-labelledby="statCorrectionSendTitle">
+          <div class="nf-modal-header">
+            <h2 id="statCorrectionSendTitle">Send Updated Scoresheet</h2>
+            <button type="button" class="modal-close" id="statCorrectionSendClose" aria-label="Close">×</button>
+          </div>
+          <div id="statCorrectionSendBody" class="nf-modal-body"></div>
+          <div class="nf-modal-footer">
+            <span id="statCorrectionSendStatus" role="status"></span>
+            <button type="button" class="nf-btn nf-btn-secondary" id="statCorrectionSendCancel">Cancel</button>
+            <button type="button" class="nf-btn nf-btn-primary" id="statCorrectionSendSubmit">Send</button>
           </div>
         </div>
       </div>`,
@@ -60,10 +76,17 @@
     document.getElementById("statCorrectionClose").onclick = close;
     document.getElementById("statCorrectionCancel").onclick = close;
     document.getElementById("statCorrectionSave").onclick = openReasonDialog;
+    document.getElementById("statCorrectionSendUpdate").onclick = openSendDialog;
     document.getElementById("statCorrectionReasonClose").onclick = closeReasonDialog;
     document.getElementById("statCorrectionReasonCancel").onclick = closeReasonDialog;
-    document.getElementById("statCorrectionReasonSubmit").onclick = save;
-    document.getElementById("statCorrectionBody").addEventListener("click", handleClick);
+    document.getElementById("statCorrectionReasonSubmit").onclick = saveCorrection;
+    document.getElementById("statCorrectionSendClose").onclick = closeSendDialog;
+    document.getElementById("statCorrectionSendCancel").onclick = closeSendDialog;
+    document.getElementById("statCorrectionSendSubmit").onclick = sendUpdate;
+    const body = document.getElementById("statCorrectionBody");
+    body.addEventListener("click", handleClick);
+    body.addEventListener("input", markUnsaved);
+    body.addEventListener("change", markUnsaved);
   }
 
   function playerOptions(teamId, value, includeNone = false) {
@@ -175,7 +198,7 @@
             <div><strong>Reason:</strong> ${escapeHtml(item.reason)}</div>
             <div>${escapeHtml(item.changeSummary)}</div>
             <div class="${item.notificationStatus === "Failed" ? "stat-email-failed" : ""}">
-              Notification: ${escapeHtml(item.notificationStatus)}
+              Notification: ${escapeHtml(item.notificationStatus === "NotSent" ? "Not sent" : item.notificationStatus)}
               ${item.notificationError ? ` — ${escapeHtml(item.notificationError)}` : ""}
               ${
                 item.notificationStatus === "Failed"
@@ -196,7 +219,7 @@
     document.getElementById("statCorrectionBody").innerHTML = `
       <div class="stat-correction-warning">
         <strong>This is a finalized official game record.</strong>
-        Saving creates a permanent correction and sends an updated scoresheet.
+        Saving creates a permanent correction. Sending an updated scoresheet is a separate action.
       </div>
 
       <section class="stat-correction-section">
@@ -233,21 +256,11 @@
       </section>
 
       <section class="stat-correction-section">
-        <h3>Scoresheet Recipients</h3>
-        ${
-          editor.recipientHistoryAvailable
-            ? `<div class="stat-recipient-list">${editor.recipients.map((email) => `<span>${escapeHtml(email)}</span>`).join("")}</div>
-               <label>Additional recipients (optional)<textarea id="statAdditionalRecipients" class="nf-input" rows="2" placeholder="One email per line or separated by commas">${escapeHtml(draft.recipientText || "")}</textarea></label>`
-            : `<div class="stat-recipient-warning">Original recipient history is unavailable. Confirm the recovered addresses or enter the intended recipients.</div>
-               <label>Recipients<textarea id="statRecoveredRecipients" class="nf-input" rows="3">${escapeHtml(draft.recipientText || "")}</textarea></label>`
-        }
-      </section>
-
-      <section class="stat-correction-section">
         <h3>Correction History</h3>
         ${renderHistory()}
       </section>`;
     wireTeamChanges();
+    updateActionState();
   }
 
   function wireTeamChanges() {
@@ -290,11 +303,24 @@
       }
     }
     const reason = document.getElementById("statCorrectionReason");
-    const recipientText =
-      document.getElementById("statAdditionalRecipients") ||
-      document.getElementById("statRecoveredRecipients");
     if (reason) draft.correctionReason = reason.value;
-    if (recipientText) draft.recipientText = recipientText.value;
+  }
+
+  function markUnsaved() {
+    hasUnsavedChanges = true;
+    updateActionState();
+  }
+
+  function updateActionState() {
+    const button = document.getElementById("statCorrectionSendUpdate");
+    if (!button) return;
+    const hasSavedCorrection = Boolean(editor?.corrections?.length);
+    button.disabled = hasUnsavedChanges || !hasSavedCorrection;
+    button.title = hasUnsavedChanges
+      ? "Save your changes before sending an update."
+      : hasSavedCorrection
+        ? ""
+        : "Save a correction before sending an update.";
   }
 
   function handleClick(event) {
@@ -302,15 +328,18 @@
     if (!button) return;
     syncDraftFromDom();
     if (button.id === "statAddGoal") {
+      markUnsaved();
       const teamId = editor.homeTeamId;
       const scorer = editor.players.find((player) => player.teamId === teamId);
       if (!scorer) return showStatus("The selected team has no available roster players.", true);
       draft.goals.push({ eventId: null, teamId, scorerId: scorer.playerId, assist1Id: null, assist2Id: null, period: 1, timeInPeriod: "00:00", strength: "EV" });
       render();
     } else if (button.classList.contains("stat-remove-goal")) {
+      markUnsaved();
       draft.goals.splice(Number(button.dataset.index), 1);
       render();
     } else if (button.id === "statAddPenalty") {
+      markUnsaved();
       const teamId = editor.homeTeamId;
       const player = editor.players.find((item) => item.teamId === teamId);
       if (!player) return showStatus("The selected team has no available roster players.", true);
@@ -322,9 +351,11 @@
       });
       render();
     } else if (button.classList.contains("stat-remove-penalty")) {
+      markUnsaved();
       draft.penalties.splice(Number(button.dataset.index), 1);
       render();
     } else if (button.id === "statAddGoalie") {
+      markUnsaved();
       draft.goalies.push({
         teamId: editor.homeTeamId, teamName: editor.homeTeamName, goalieName: "",
         shotsAgainstByPeriod: { p1: 0, p2: 0, p3: 0, ot: 0 }, timeInNetSeconds: 0,
@@ -332,6 +363,7 @@
       });
       render();
     } else if (button.classList.contains("stat-remove-goalie")) {
+      markUnsaved();
       draft.goalies.splice(Number(button.dataset.index), 1);
       render();
     } else if (button.classList.contains("stat-retry-email")) {
@@ -347,11 +379,19 @@
       .filter((value, index, list) => list.indexOf(value) === index);
   }
 
+  function buildRecipientList(originalRecipients, enteredRecipients, historyAvailable) {
+    const entered = parseEmails(enteredRecipients);
+    if (!historyAvailable) return entered;
+    return [...new Set([
+      ...(originalRecipients || []).map((email) => String(email).trim().toLowerCase()).filter(Boolean),
+      ...entered,
+    ])];
+  }
+
   function validateDraft(payload, game = editor, requireReason = true) {
     if (requireReason && (payload.reason.trim().length < 10 || payload.reason.trim().length > 500)) {
       return "Correction reason must be between 10 and 500 characters.";
     }
-    if (!payload.recipients.length) return "At least one scoresheet recipient is required.";
     const timePattern = /^(?:[0-5]?\d):[0-5]\d$/;
     if (payload.goals.some((goal) => goal.period < 1 || goal.period > 4 || !timePattern.test(goal.timeInPeriod))) {
       return "Every goal must have a valid period and MM:SS time.";
@@ -378,9 +418,6 @@
 
   function buildPayload() {
     const reason = draft.correctionReason || "";
-    const recipients = editor.recipientHistoryAvailable
-      ? [...editor.recipients, ...parseEmails(draft.recipientText)]
-      : parseEmails(draft.recipientText);
     draft.goalies.forEach((goalie) => {
       goalie.teamName = goalie.teamId === editor.homeTeamId ? editor.homeTeamName : editor.awayTeamName;
       const total = Object.values(goalie.shotsAgainstByPeriod).reduce((sum, value) => sum + Number(value || 0), 0);
@@ -390,7 +427,6 @@
     return {
       expectedRevision: editor.revision,
       reason,
-      recipients: [...new Set(recipients)],
       goals: draft.goals,
       penalties: draft.penalties,
       homeShots: draft.homeShots,
@@ -418,7 +454,7 @@
     showReasonStatus("");
   }
 
-  async function save() {
+  async function saveCorrection() {
     syncDraftFromDom();
     const payload = buildPayload();
     const error = validateDraft(payload);
@@ -426,7 +462,7 @@
     const homeGoals = payload.goals.filter((goal) => goal.teamId === editor.homeTeamId).length;
     const awayGoals = payload.goals.filter((goal) => goal.teamId === editor.awayTeamId).length;
     if (!window.confirm(
-      `You are about to modify a finalized game.\n\nFinal score: ${editor.awayTeamName} ${awayGoals} – ${editor.homeTeamName} ${homeGoals}\nThe corrected scoresheet will be sent to ${payload.recipients.length} recipient(s).\n\nContinue?`,
+      `You are about to modify a finalized game.\n\nFinal score: ${editor.awayTeamName} ${awayGoals} – ${editor.homeTeamName} ${homeGoals}\nNo email will be sent.\n\nContinue?`,
     )) return;
 
     const saveButton = document.getElementById("statCorrectionReasonSubmit");
@@ -440,18 +476,92 @@
       });
       const result = await readResponse(response);
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-      if (result.emailSent) {
-        showMessage("Game statistics corrected and updated scoresheet sent", "success");
-      } else {
-        showMessage(`Game statistics corrected, but email failed: ${result.emailError || "Unknown error"}`, "error");
-      }
+      showMessage("Game statistics corrected. No update has been sent.", "success");
       closeReasonDialog();
-      await open(gameId);
+      await open(gameId, "Changes saved. No update has been sent.");
     } catch (error) {
       console.error("Failed to correct finalized game stats:", error);
       showReasonStatus(error.message || "Failed to save correction.", true);
     } finally {
       saveButton.disabled = false;
+    }
+
+    function latestCorrection() {
+      return (editor?.corrections || []).reduce(
+        (latest, correction) => (!latest || correction.revision > latest.revision ? correction : latest),
+        null,
+      );
+    }
+
+    function openSendDialog() {
+      if (hasUnsavedChanges) {
+        showStatus("Save your changes before sending an update.", true);
+        return;
+      }
+      const correction = latestCorrection();
+      if (!correction) {
+        showStatus("Save a correction before sending an update.", true);
+        return;
+      }
+      const body = document.getElementById("statCorrectionSendBody");
+      body.innerHTML = editor.recipientHistoryAvailable
+        ? `
+            <p>Verify the recipients for correction #${correction.revision}.</p>
+            <div class="stat-recipient-list">${editor.recipients.map((email) => `<span>${escapeHtml(email)}</span>`).join("")}</div>
+            <label>Additional recipients (optional)
+              <textarea id="statSendAdditionalRecipients" class="nf-input" rows="3" placeholder="One email per line or separated by commas"></textarea>
+            </label>`
+        : `
+            <div class="stat-recipient-warning">Original recipient history is unavailable. Confirm the recovered addresses or enter the intended recipients.</div>
+            <label>Recipients
+              <textarea id="statSendRecoveredRecipients" class="nf-input" rows="4">${escapeHtml(editor.recipients.join("\n"))}</textarea>
+            </label>`;
+      showSendStatus("");
+      document.getElementById("statCorrectionSendOverlay").classList.add("active");
+      (document.getElementById("statSendAdditionalRecipients") ||
+        document.getElementById("statSendRecoveredRecipients"))?.focus();
+    }
+
+    function closeSendDialog() {
+      document.getElementById("statCorrectionSendOverlay")?.classList.remove("active");
+      showSendStatus("");
+    }
+
+    async function sendUpdate() {
+      const correction = latestCorrection();
+      if (!correction) return showSendStatus("No saved correction is available.", true);
+      const recipientText =
+        (document.getElementById("statSendAdditionalRecipients") ||
+          document.getElementById("statSendRecoveredRecipients"))?.value;
+      const recipients = buildRecipientList(
+        editor.recipients,
+        recipientText,
+        editor.recipientHistoryAvailable,
+      );
+      if (!recipients.length) return showSendStatus("At least one scoresheet recipient is required.", true);
+
+      const sendButton = document.getElementById("statCorrectionSendSubmit");
+      sendButton.disabled = true;
+      showSendStatus("Sending updated scoresheet…");
+      try {
+        const response = await authFetch(`/games/${gameId}/stat-corrections/${correction.correctionId}/email`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ recipients }),
+        });
+        const result = await readResponse(response);
+        if (!response.ok || !result.emailSent) {
+          throw new Error(result.emailError || result.error || `HTTP ${response.status}`);
+        }
+        closeSendDialog();
+        showMessage("Updated scoresheet sent", "success");
+        await open(gameId, "Updated scoresheet sent.");
+      } catch (error) {
+        console.error("Failed to send corrected scoresheet:", error);
+        showSendStatus(error.message || "Failed to send updated scoresheet.", true);
+      } finally {
+        sendButton.disabled = false;
+      }
     }
   }
 
@@ -495,7 +605,14 @@
     status.classList.toggle("error", isError);
   }
 
-  async function open(id) {
+  function showSendStatus(message, isError = false) {
+    const status = document.getElementById("statCorrectionSendStatus");
+    if (!status) return;
+    status.textContent = message || "";
+    status.classList.toggle("error", isError);
+  }
+
+  async function open(id, statusMessage = "") {
     if (!Auth.hasRole(window.ROLES.SuperAdmin)) {
       showMessage("Only SuperAdmin can correct finalized game statistics.", "error");
       return;
@@ -513,8 +630,9 @@
       editor = data;
       draft = structuredClone(data);
       draft.correctionReason = "";
-      draft.recipientText = data.recipientHistoryAvailable ? "" : data.recipients.join("\n");
+      hasUnsavedChanges = false;
       render();
+      showStatus(statusMessage);
     } catch (error) {
       console.error("Failed to load finalized game stats:", error);
       document.getElementById("statCorrectionBody").innerHTML =
@@ -525,16 +643,18 @@
 
   function close() {
     closeReasonDialog();
+    closeSendDialog();
     document.getElementById("statCorrectionOverlay")?.classList.remove("active");
     document.body.classList.remove("modal-open");
     editor = null;
     draft = null;
     gameId = null;
+    hasUnsavedChanges = false;
   }
 
   window.StatCorrectionsUi = {
     open,
     close,
-    _test: { parseEmails, validateDraft },
+    _test: { parseEmails, buildRecipientList, validateDraft },
   };
 })();

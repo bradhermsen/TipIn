@@ -95,6 +95,52 @@ namespace TipInAPI.Functions
             }
         }
 
+        [Function("SendGameStatCorrectionEmail")]
+        public async Task<HttpResponseData> SendEmail(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "games/{gameId:guid}/stat-corrections/{correctionId:guid}/email")]
+            HttpRequestData req,
+            Guid gameId,
+            Guid correctionId,
+            CancellationToken cancellationToken)
+        {
+            var authorization = await AuthorizeSuperAdminAsync(req);
+            if (authorization.Error != null) return authorization.Error;
+
+            SendGameStatCorrectionEmailRequest? payload;
+            try
+            {
+                payload = await req.ReadFromJsonAsync<SendGameStatCorrectionEmailRequest>(cancellationToken);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is System.Text.Json.JsonException)
+            {
+                return await ErrorAsync(req, HttpStatusCode.BadRequest, "Invalid email payload.");
+            }
+            if (payload == null)
+                return await ErrorAsync(req, HttpStatusCode.BadRequest, "Email recipients are required.");
+
+            try
+            {
+                var result = await _service.SendEmailAsync(
+                    gameId, correctionId, authorization.ActorUserId!.Value,
+                    payload.Recipients, cancellationToken);
+                var response = req.CreateResponse(HttpStatusCode.OK);
+                await response.WriteAsJsonAsync(result, HttpStatusCode.OK, cancellationToken);
+                return response;
+            }
+            catch (GameStatCorrectionValidationException ex)
+            {
+                return await ErrorAsync(req, HttpStatusCode.BadRequest, ex.Message);
+            }
+            catch (GameStatCorrectionConflictException ex)
+            {
+                return await ErrorAsync(req, HttpStatusCode.Conflict, ex.Message);
+            }
+            catch (KeyNotFoundException)
+            {
+                return req.CreateResponse(HttpStatusCode.NotFound);
+            }
+        }
+
         [Function("RetryGameStatCorrectionEmail")]
         public async Task<HttpResponseData> RetryEmail(
             [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "games/{gameId:guid}/stat-corrections/{correctionId:guid}/retry-email")]
@@ -117,6 +163,10 @@ namespace TipInAPI.Functions
             catch (GameStatCorrectionValidationException ex)
             {
                 return await ErrorAsync(req, HttpStatusCode.BadRequest, ex.Message);
+            }
+            catch (GameStatCorrectionConflictException ex)
+            {
+                return await ErrorAsync(req, HttpStatusCode.Conflict, ex.Message);
             }
             catch (KeyNotFoundException)
             {

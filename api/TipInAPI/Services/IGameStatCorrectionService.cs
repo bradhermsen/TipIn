@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using TipInAPI.DTOs;
@@ -12,6 +13,12 @@ namespace TipInAPI.Services
             Guid gameId,
             Guid actorUserId,
             UpdateGameStatCorrectionRequest request,
+            CancellationToken cancellationToken);
+        Task<GameStatCorrectionEmailResultResponse> SendEmailAsync(
+            Guid gameId,
+            Guid correctionId,
+            Guid actorUserId,
+            IReadOnlyList<string> recipients,
             CancellationToken cancellationToken);
         Task<GameStatCorrectionEmailResultResponse> RetryEmailAsync(
             Guid gameId,

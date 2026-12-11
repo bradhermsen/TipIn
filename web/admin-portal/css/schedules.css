@@ -514,26 +514,35 @@
   z-index: 12010;
 }
 
-.stat-correction-reason-modal {
+.stat-correction-send-overlay {
+  z-index: 12010;
+}
+
+.stat-correction-reason-modal,
+.stat-correction-send-modal {
   width: min(92vw, 560px);
   max-width: 560px;
 }
 
-.stat-correction-reason-modal .nf-modal-body {
+.stat-correction-reason-modal .nf-modal-body,
+.stat-correction-send-modal .nf-modal-body {
   display: grid;
   gap: 10px;
 }
 
-.stat-correction-reason-modal .nf-input {
+.stat-correction-reason-modal .nf-input,
+.stat-correction-send-modal .nf-input {
   width: 100%;
   margin: 0;
 }
 
-.stat-correction-reason-status {
+.stat-correction-reason-status,
+#statCorrectionSendStatus {
   min-height: 1.25em;
 }
 
-.stat-correction-reason-status.error {
+.stat-correction-reason-status.error,
+#statCorrectionSendStatus.error {
   color: #ff9a9a;
 }
 
