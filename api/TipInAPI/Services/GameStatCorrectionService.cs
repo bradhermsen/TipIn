@@ -875,10 +875,10 @@ namespace TipInAPI.Services
                     }
                     var byPeriod = TryProperty(item, "shotsAgainstByPeriod");
                     var shots = new GameStatPeriodShotsResponse(
-                        ReadInt(byPeriod, "p1"),
-                        ReadInt(byPeriod, "p2"),
-                        ReadInt(byPeriod, "p3"),
-                        ReadInt(byPeriod, "ot"));
+                        ReadInt(byPeriod.ValueKind == JsonValueKind.Object ? byPeriod : item, "p1"),
+                        ReadInt(byPeriod.ValueKind == JsonValueKind.Object ? byPeriod : item, "p2"),
+                        ReadInt(byPeriod.ValueKind == JsonValueKind.Object ? byPeriod : item, "p3"),
+                        ReadInt(byPeriod.ValueKind == JsonValueKind.Object ? byPeriod : item, "ot"));
                     result.Add(new GameStatGoalieResponse(
                         teamId,
                         teamName,
@@ -897,15 +897,57 @@ namespace TipInAPI.Services
             }
         }
 
-        private static JsonElement TryProperty(JsonElement element, string name) =>
-            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
-                ? value : default;
-        private static string? ReadString(JsonElement element, string name) =>
-            TryProperty(element, name).ValueKind == JsonValueKind.String ? TryProperty(element, name).GetString() : null;
-        private static int ReadInt(JsonElement element, string name) =>
-            TryProperty(element, name).TryGetInt32(out var value) ? value : 0;
-        private static decimal ReadDecimal(JsonElement element, string name) =>
-            TryProperty(element, name).TryGetDecimal(out var value) ? value : 0;
+        private static JsonElement TryProperty(JsonElement element, string name)
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                return default;
+            }
+            if (element.TryGetProperty(name, out var value))
+            {
+                return value;
+            }
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return property.Value;
+                }
+            }
+            return default;
+        }
+
+        private static string? ReadString(JsonElement element, string name)
+        {
+            var value = TryProperty(element, name);
+            return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+
+        private static int ReadInt(JsonElement element, string name)
+        {
+            var value = TryProperty(element, name);
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
+            {
+                return number;
+            }
+            return value.ValueKind == JsonValueKind.String
+                && int.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                    ? parsed
+                    : 0;
+        }
+
+        private static decimal ReadDecimal(JsonElement element, string name)
+        {
+            var value = TryProperty(element, name);
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
+            {
+                return number;
+            }
+            return value.ValueKind == JsonValueKind.String
+                && decimal.TryParse(value.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed)
+                    ? parsed
+                    : 0;
+        }
         private static string ReadSummary(string json)
         {
             try

@@ -64,6 +64,56 @@ namespace TipInAPI.Tests
                 service.ApplyAsync(gameId, db.HostAdminId, request, CancellationToken.None));
         }
 
+        [Fact]
+        public async Task LoadsHistoricalGoalieSummaryWithMissingAndStringValues()
+        {
+            using var db = new TestDatabase();
+            using var conn = db.Factory.CreateConnection();
+            conn.Execute(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "AddGameStatCorrections.sql")));
+            var gameId = db.AddGame(db.HostTeamId, db.VisitorTeamId, -1, "Final");
+            var homeTeamName = conn.ExecuteScalar<string>(
+                "SELECT Name FROM Teams WHERE Id = @TeamId", new { TeamId = db.HostTeamId });
+            const string goalieJson = """
+                [{
+                    "GoalieTeamName": "__HOME_TEAM__",
+                    "GoalieName": "Historical Goalie",
+                    "p1": "7",
+                    "p2": null,
+                    "p3": 3,
+                    "ot": "1",
+                    "timeInNetSeconds": "2700",
+                    "goalsAgainstEstimate": "2",
+                    "savesEstimate": "9",
+                    "savePctEstimate": "0.818"
+                }]
+                """;
+            conn.Execute(@"
+                INSERT INTO GameStatsSnapshots (GameId, GoalieSummaryJson)
+                VALUES (@GameId, @GoalieSummaryJson);",
+                new
+                {
+                    GameId = gameId,
+                    GoalieSummaryJson = goalieJson.Replace("__HOME_TEAM__", homeTeamName)
+                });
+
+            var service = new GameStatCorrectionService(
+                db.Factory,
+                new RecordingEmailService(),
+                new StubReportService(gameId));
+
+            var editor = await service.GetEditorAsync(gameId, CancellationToken.None);
+
+            Assert.NotNull(editor);
+            var goalie = Assert.Single(editor.Goalies);
+            Assert.Equal(db.HostTeamId, goalie.TeamId);
+            Assert.Equal("Historical Goalie", goalie.GoalieName);
+            Assert.Equal(new GameStatPeriodShotsResponse(7, 0, 3, 1), goalie.ShotsAgainstByPeriod);
+            Assert.Equal(2700, goalie.TimeInNetSeconds);
+            Assert.Equal(2m, goalie.GoalsAgainstEstimate);
+            Assert.Equal(9m, goalie.SavesEstimate);
+            Assert.Equal(0.818m, goalie.SavePctEstimate);
+        }
+
         private sealed class RecordingEmailService : IEmailService
         {
             public List<EmailSendRequest> Messages { get; } = new List<EmailSendRequest>();
