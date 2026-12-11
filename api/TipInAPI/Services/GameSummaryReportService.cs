@@ -127,6 +127,7 @@ namespace TipInAPI.Services
                     ISNULL(gp.DurationMinutes, 0) AS DurationMinutes,
                     JSON_VALUE(ge.Details, '$.PenaltyType') AS PenaltyType,
                     JSON_VALUE(ge.Details, '$.GoalPenaltyDisposition') AS GoalPenaltyDisposition,
+                    JSON_VALUE(ge.Details, '$.RelatedGoalClientEventId') AS RelatedGoalClientEventId,
                     gp.Notes
                 FROM GamePenalties gp
                 LEFT JOIN GameEvents ge ON ge.Id = gp.EventId

@@ -77,6 +77,7 @@ namespace TipInAPI.Services
         public int DurationMinutes { get; set; }
         public string? PenaltyType { get; set; }
         public string? GoalPenaltyDisposition { get; set; }
+        public string? RelatedGoalClientEventId { get; set; }
         public string? Notes { get; set; }
     }
 
