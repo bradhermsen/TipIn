@@ -2236,6 +2236,9 @@ export default function App() {
   >(null);
   const [showOfficialsPreview, setShowOfficialsPreview] = useState(false);
   const [showStarterInformation, setShowStarterInformation] = useState(false);
+  const [starterInformationTeam, setStarterInformationTeam] = useState<
+    "away" | "home" | "officials"
+  >("away");
   const [suspensionNotesByPenaltyId, setSuspensionNotesByPenaltyId] = useState<
     Record<string, string>
   >({});
@@ -3101,6 +3104,7 @@ export default function App() {
           session.awayTeam,
           nextGame?.awayTeamMascot,
         ),
+        teamSide: "away" as const,
         side: "Visiting",
       },
       {
@@ -3109,9 +3113,10 @@ export default function App() {
           session.homeTeam,
           nextGame?.homeTeamMascot,
         ),
+        teamSide: "home" as const,
         side: "Home",
       },
-    ].map(({ teamId, teamName, side }) => {
+    ].map(({ teamId, teamName, teamSide, side }) => {
       const roster = rostersByTeam[teamId] ?? [];
       const starters = (startersByTeam[teamId] ?? [])
         .map((playerId) =>
@@ -3141,7 +3146,15 @@ export default function App() {
         (coach) => coach.coachName.trim().length > 0,
       );
 
-      return { teamId, teamName, side, starters, starterGroups, coaches };
+      return {
+        teamId,
+        teamName,
+        teamSide,
+        side,
+        starters,
+        starterGroups,
+        coaches,
+      };
     });
   }, [
     session,
@@ -3152,6 +3165,10 @@ export default function App() {
     startersByTeam,
     coachesByTeam,
   ]);
+  const activeStarterInformationTeam =
+    starterInformationTeams.find(
+      (team) => team.teamSide === starterInformationTeam,
+    ) ?? starterInformationTeams[0];
 
   const coachEmailRecipients = useMemo(() => {
     const teamRows = [
@@ -7904,6 +7921,7 @@ export default function App() {
     setRosterPreviewTeam(null);
     setShowOfficialsPreview(false);
     setShowStarterInformation(false);
+    setStarterInformationTeam("away");
     setSuspensionNotesByPenaltyId({});
     setSuspensionNotesError("");
     setSendRecipientSelection({});
@@ -10831,32 +10849,75 @@ export default function App() {
           >
             <View style={styles.confirmOverlay}>
               <View style={styles.starterInformationModal}>
-                <Text style={styles.goalModalTitle}>Starter Information</Text>
-
-                <ScrollView style={styles.starterInformationScroll}>
-                  <View style={styles.starterInformationTeamGrid}>
-                    {starterInformationTeams.map((team) => (
-                      <View
-                        key={`starter-information-${team.teamId}`}
-                        style={styles.starterInformationTeamColumn}
-                      >
-                        <Text style={styles.starterInformationTeamTitle}>
-                          {team.side.toUpperCase()} TEAM
-                        </Text>
-                        <Text style={styles.starterInformationTeamName}>
-                          {team.teamName}
-                        </Text>
-                        <Text style={styles.rosterPreviewGroupLabel}>
-                          STARTERS
-                        </Text>
-                        {team.starters.length === 0 ? (
-                          <Text style={styles.footerHint}>
-                            No starters selected.
+                <View style={styles.starterInformationHeader}>
+                  <Text
+                    style={[
+                      styles.goalModalTitle,
+                      styles.starterInformationHeaderTitle,
+                    ]}
+                  >
+                    Starter Information
+                  </Text>
+                  <View style={styles.starterInformationTeamToggle}>
+                    {(["away", "home", "officials"] as const).map(
+                      (teamSide) => (
+                        <Pressable
+                          key={`starter-information-toggle-${teamSide}`}
+                          accessibilityRole="button"
+                          accessibilityState={{
+                            selected: starterInformationTeam === teamSide,
+                          }}
+                          style={[
+                            styles.starterInformationTeamButton,
+                            starterInformationTeam === teamSide &&
+                              styles.starterInformationTeamButtonActive,
+                          ]}
+                          onPress={() => setStarterInformationTeam(teamSide)}
+                        >
+                          <Text
+                            style={[
+                              styles.starterInformationTeamButtonText,
+                              starterInformationTeam === teamSide &&
+                                styles.starterInformationTeamButtonTextActive,
+                            ]}
+                          >
+                            {teamSide === "away"
+                              ? "Visitor"
+                              : teamSide === "home"
+                                ? "Home"
+                                : "Officials"}
                           </Text>
-                        ) : (
-                          team.starterGroups.map((group) => (
+                        </Pressable>
+                      ),
+                    )}
+                  </View>
+                </View>
+
+                <View style={styles.starterInformationContent}>
+                  {starterInformationTeam !== "officials" &&
+                  activeStarterInformationTeam ? (
+                    <View
+                      key={`starter-information-${activeStarterInformationTeam.teamId}`}
+                      style={styles.starterInformationTeamColumn}
+                    >
+                      <Text style={styles.starterInformationTeamTitle}>
+                        {activeStarterInformationTeam.side.toUpperCase()} TEAM
+                      </Text>
+                      <Text style={styles.starterInformationTeamName}>
+                        {activeStarterInformationTeam.teamName}
+                      </Text>
+                      <Text style={styles.rosterPreviewGroupLabel}>
+                        STARTERS
+                      </Text>
+                      {activeStarterInformationTeam.starters.length === 0 ? (
+                        <Text style={styles.footerHint}>
+                          No starters selected.
+                        </Text>
+                      ) : (
+                        activeStarterInformationTeam.starterGroups.map(
+                          (group) => (
                             <View
-                              key={`starter-information-group-${team.teamId}-${group.label}`}
+                              key={`starter-information-group-${activeStarterInformationTeam.teamId}-${group.label}`}
                             >
                               <Text
                                 style={styles.starterInformationPositionLabel}
@@ -10865,7 +10926,7 @@ export default function App() {
                               </Text>
                               {group.players.map((player) => (
                                 <View
-                                  key={`starter-information-player-${team.teamId}-${player.playerId}`}
+                                  key={`starter-information-player-${activeStarterInformationTeam.teamId}-${player.playerId}`}
                                   style={styles.rosterPreviewRow}
                                 >
                                   <Text
@@ -10881,58 +10942,69 @@ export default function App() {
                                 </View>
                               ))}
                             </View>
-                          ))
-                        )}
+                          ),
+                        )
+                      )}
 
-                        <Text style={styles.rosterPreviewGroupLabel}>
-                          COACHES
+                      <Text style={styles.rosterPreviewGroupLabel}>
+                        COACHES
+                      </Text>
+                      {activeStarterInformationTeam.coaches.length === 0 ? (
+                        <Text style={styles.footerHint}>
+                          No coaches listed.
                         </Text>
-                        {team.coaches.length === 0 ? (
-                          <Text style={styles.footerHint}>
-                            No coaches listed.
-                          </Text>
-                        ) : (
-                          team.coaches.map((coach, index) => (
+                      ) : (
+                        activeStarterInformationTeam.coaches.map(
+                          (coach, index) => (
                             <View
-                              key={`starter-information-coach-${team.teamId}-${coach.roleName}-${index}`}
+                              key={`starter-information-coach-${activeStarterInformationTeam.teamId}-${coach.roleName}-${index}`}
                               style={styles.rosterPreviewRow}
                             >
-                              <Text style={styles.starterInformationPlayerLine}>
+                              <Text
+                                style={styles.starterInformationPlayerLine}
+                              >
                                 {coach.coachName}
                               </Text>
                               <Text style={styles.rosterPreviewMeta}>
                                 {coach.roleName}
                               </Text>
                             </View>
-                          ))
-                        )}
-                      </View>
-                    ))}
-                  </View>
+                          ),
+                        )
+                      )}
+                    </View>
+                  ) : null}
 
-                  <View style={styles.starterInformationOfficials}>
-                    <Text style={styles.sectionLabel}>OFFICIALS</Text>
-                    {officials.length === 0 ? (
-                      <Text style={styles.footerHint}>
-                        No officials assigned.
+                  {starterInformationTeam === "officials" ? (
+                    <View style={styles.starterInformationTeamColumn}>
+                      <Text style={styles.starterInformationTeamTitle}>
+                        GAME OFFICIALS
                       </Text>
-                    ) : (
-                      officials.map((official, index) => (
-                        <View
-                          key={`starter-information-official-${official.role}-${index}`}
-                          style={styles.rosterPreviewRow}
-                        >
-                          <Text style={styles.starterInformationPlayerLine}>
-                            {official.officialName || "Not assigned"}
-                          </Text>
-                          <Text style={styles.rosterPreviewMeta}>
-                            {toOfficialRoleLabel(official.role)}
-                          </Text>
-                        </View>
-                      ))
-                    )}
-                  </View>
-                </ScrollView>
+                      <Text style={styles.starterInformationTeamName}>
+                        Assigned Officials
+                      </Text>
+                      {officials.length === 0 ? (
+                        <Text style={styles.footerHint}>
+                          No officials assigned.
+                        </Text>
+                      ) : (
+                        officials.map((official, index) => (
+                          <View
+                            key={`starter-information-official-${official.role}-${index}`}
+                            style={styles.rosterPreviewRow}
+                          >
+                            <Text style={styles.starterInformationPlayerLine}>
+                              {official.officialName || "Not assigned"}
+                            </Text>
+                            <Text style={styles.rosterPreviewMeta}>
+                              {toOfficialRoleLabel(official.role)}
+                            </Text>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                  ) : null}
+                </View>
 
                 <Pressable
                   style={styles.primaryButton}
@@ -13079,7 +13151,10 @@ export default function App() {
               </Pressable>
               <Pressable
                 style={[styles.secondaryButton, styles.dashboardInfoButton]}
-                onPress={() => setShowStarterInformation(true)}
+                onPress={() => {
+                  setStarterInformationTeam("away");
+                  setShowStarterInformation(true);
+                }}
               >
                 <Text
                   style={[
@@ -16792,18 +16867,46 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 8,
   },
-  starterInformationScroll: {
-    maxHeight: 520,
-    marginBottom: 10,
-  },
-  starterInformationTeamGrid: {
+  starterInformationHeader: {
     flexDirection: "row",
-    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 12,
   },
+  starterInformationHeaderTitle: {
+    marginBottom: 0,
+  },
+  starterInformationTeamToggle: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  starterInformationTeamButton: {
+    minWidth: 92,
+    borderWidth: 1,
+    borderColor: "#FF7B00",
+    borderRadius: 8,
+    backgroundColor: "#1A2740",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    alignItems: "center",
+  },
+  starterInformationTeamButtonActive: {
+    backgroundColor: "#FF7B00",
+  },
+  starterInformationTeamButtonText: {
+    color: "#FFB26B",
+    fontSize: 15,
+    fontWeight: "900",
+  },
+  starterInformationTeamButtonTextActive: {
+    color: "#0B1424",
+  },
+  starterInformationContent: {
+    gap: 10,
+    marginBottom: 10,
+  },
   starterInformationTeamColumn: {
-    flex: 1,
-    minWidth: 280,
+    width: "100%",
     borderWidth: 1,
     borderColor: "#2A3A5B",
     borderRadius: 10,
@@ -16812,31 +16915,28 @@ const styles = StyleSheet.create({
   },
   starterInformationTeamTitle: {
     color: "#FFB26B",
-    fontSize: 10,
+    fontSize: 14,
     fontWeight: "900",
     letterSpacing: 0.4,
   },
   starterInformationTeamName: {
     color: "#E8EDF5",
-    fontSize: 16,
+    fontSize: 21,
     fontWeight: "900",
     marginBottom: 10,
     marginTop: 2,
   },
   starterInformationPlayerLine: {
     color: "#E8EDF5",
-    fontSize: 16,
+    fontSize: 20,
     fontWeight: "800",
   },
   starterInformationPositionLabel: {
     color: "#FFB26B",
-    fontSize: 12,
+    fontSize: 16,
     fontWeight: "900",
     marginBottom: 5,
     marginTop: 2,
-  },
-  starterInformationOfficials: {
-    marginTop: 14,
   },
   rosterPreviewGroupLabel: {
     color: "#8AA1BD",
