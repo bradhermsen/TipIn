@@ -69,6 +69,11 @@ test("recipient list keeps original recipients and adds normalized addresses", (
   );
 });
 
+test("send helpers remain available outside the save handler", () => {
+  const { latestCorrection } = loadUi();
+  assert.equal(typeof latestCorrection, "function");
+});
+
 test("correction validation requires an audit reason but not recipients", () => {
   const { validateDraft } = loadUi();
   const shortReason = validPayload();

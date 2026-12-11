@@ -485,83 +485,83 @@
     } finally {
       saveButton.disabled = false;
     }
+  }
 
-    function latestCorrection() {
-      return (editor?.corrections || []).reduce(
-        (latest, correction) => (!latest || correction.revision > latest.revision ? correction : latest),
-        null,
-      );
+  function latestCorrection() {
+    return (editor?.corrections || []).reduce(
+      (latest, correction) => (!latest || correction.revision > latest.revision ? correction : latest),
+      null,
+    );
+  }
+
+  function openSendDialog() {
+    if (hasUnsavedChanges) {
+      showStatus("Save your changes before sending an update.", true);
+      return;
     }
+    const correction = latestCorrection();
+    if (!correction) {
+      showStatus("Save a correction before sending an update.", true);
+      return;
+    }
+    const body = document.getElementById("statCorrectionSendBody");
+    body.innerHTML = editor.recipientHistoryAvailable
+      ? `
+          <p>Verify the recipients for correction #${correction.revision}.</p>
+          <div class="stat-recipient-list">${editor.recipients.map((email) => `<span>${escapeHtml(email)}</span>`).join("")}</div>
+          <label>Additional recipients (optional)
+            <textarea id="statSendAdditionalRecipients" class="nf-input" rows="3" placeholder="One email per line or separated by commas"></textarea>
+          </label>`
+      : `
+          <div class="stat-recipient-warning">Original recipient history is unavailable. Confirm the recovered addresses or enter the intended recipients.</div>
+          <label>Recipients
+            <textarea id="statSendRecoveredRecipients" class="nf-input" rows="4">${escapeHtml(editor.recipients.join("\n"))}</textarea>
+          </label>`;
+    showSendStatus("");
+    document.getElementById("statCorrectionSendOverlay").classList.add("active");
+    (document.getElementById("statSendAdditionalRecipients") ||
+      document.getElementById("statSendRecoveredRecipients"))?.focus();
+  }
 
-    function openSendDialog() {
-      if (hasUnsavedChanges) {
-        showStatus("Save your changes before sending an update.", true);
-        return;
-      }
-      const correction = latestCorrection();
-      if (!correction) {
-        showStatus("Save a correction before sending an update.", true);
-        return;
-      }
-      const body = document.getElementById("statCorrectionSendBody");
-      body.innerHTML = editor.recipientHistoryAvailable
-        ? `
-            <p>Verify the recipients for correction #${correction.revision}.</p>
-            <div class="stat-recipient-list">${editor.recipients.map((email) => `<span>${escapeHtml(email)}</span>`).join("")}</div>
-            <label>Additional recipients (optional)
-              <textarea id="statSendAdditionalRecipients" class="nf-input" rows="3" placeholder="One email per line or separated by commas"></textarea>
-            </label>`
-        : `
-            <div class="stat-recipient-warning">Original recipient history is unavailable. Confirm the recovered addresses or enter the intended recipients.</div>
-            <label>Recipients
-              <textarea id="statSendRecoveredRecipients" class="nf-input" rows="4">${escapeHtml(editor.recipients.join("\n"))}</textarea>
-            </label>`;
-      showSendStatus("");
-      document.getElementById("statCorrectionSendOverlay").classList.add("active");
+  function closeSendDialog() {
+    document.getElementById("statCorrectionSendOverlay")?.classList.remove("active");
+    showSendStatus("");
+  }
+
+  async function sendUpdate() {
+    const correction = latestCorrection();
+    if (!correction) return showSendStatus("No saved correction is available.", true);
+    const recipientText =
       (document.getElementById("statSendAdditionalRecipients") ||
-        document.getElementById("statSendRecoveredRecipients"))?.focus();
-    }
+        document.getElementById("statSendRecoveredRecipients"))?.value;
+    const recipients = buildRecipientList(
+      editor.recipients,
+      recipientText,
+      editor.recipientHistoryAvailable,
+    );
+    if (!recipients.length) return showSendStatus("At least one scoresheet recipient is required.", true);
 
-    function closeSendDialog() {
-      document.getElementById("statCorrectionSendOverlay")?.classList.remove("active");
-      showSendStatus("");
-    }
-
-    async function sendUpdate() {
-      const correction = latestCorrection();
-      if (!correction) return showSendStatus("No saved correction is available.", true);
-      const recipientText =
-        (document.getElementById("statSendAdditionalRecipients") ||
-          document.getElementById("statSendRecoveredRecipients"))?.value;
-      const recipients = buildRecipientList(
-        editor.recipients,
-        recipientText,
-        editor.recipientHistoryAvailable,
-      );
-      if (!recipients.length) return showSendStatus("At least one scoresheet recipient is required.", true);
-
-      const sendButton = document.getElementById("statCorrectionSendSubmit");
-      sendButton.disabled = true;
-      showSendStatus("Sending updated scoresheet…");
-      try {
-        const response = await authFetch(`/games/${gameId}/stat-corrections/${correction.correctionId}/email`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ recipients }),
-        });
-        const result = await readResponse(response);
-        if (!response.ok || !result.emailSent) {
-          throw new Error(result.emailError || result.error || `HTTP ${response.status}`);
-        }
-        closeSendDialog();
-        showMessage("Updated scoresheet sent", "success");
-        await open(gameId, "Updated scoresheet sent.");
-      } catch (error) {
-        console.error("Failed to send corrected scoresheet:", error);
-        showSendStatus(error.message || "Failed to send updated scoresheet.", true);
-      } finally {
-        sendButton.disabled = false;
+    const sendButton = document.getElementById("statCorrectionSendSubmit");
+    sendButton.disabled = true;
+    showSendStatus("Sending updated scoresheet…");
+    try {
+      const response = await authFetch(`/games/${gameId}/stat-corrections/${correction.correctionId}/email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipients }),
+      });
+      const result = await readResponse(response);
+      if (!response.ok || !result.emailSent) {
+        throw new Error(result.emailError || result.error || `HTTP ${response.status}`);
       }
+      closeSendDialog();
+      showMessage("Updated scoresheet sent", "success");
+      await open(gameId, "Updated scoresheet sent.");
+    } catch (error) {
+      console.error("Failed to send corrected scoresheet:", error);
+      showSendStatus(error.message || "Failed to send updated scoresheet.", true);
+    } finally {
+      sendButton.disabled = false;
     }
   }
 
@@ -655,6 +655,6 @@
   window.StatCorrectionsUi = {
     open,
     close,
-    _test: { parseEmails, buildRecipientList, validateDraft },
+    _test: { parseEmails, buildRecipientList, validateDraft, latestCorrection },
   };
 })();

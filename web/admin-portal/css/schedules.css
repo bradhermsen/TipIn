@@ -733,12 +733,13 @@
 
 .stat-correction-footer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: stretch;
   gap: 10px;
 }
 
 #statCorrectionStatus {
+  grid-column: 1 / -1;
   min-height: 1.25em;
 }
 
