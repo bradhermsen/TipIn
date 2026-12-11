@@ -26,3 +26,5 @@ Thumbs.db
 !TipIn Gateway/data/
 !TipIn Gateway/test/
 !TipIn Gateway/platformio.ini
+
+releases/

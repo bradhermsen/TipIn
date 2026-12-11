@@ -38,9 +38,24 @@ BEGIN
         -- Name, jersey and position as they were at signing
         SnapshotJson NVARCHAR(MAX) NULL,
         CreatedAtUtc DATETIME2 NOT NULL CONSTRAINT DF_GameLineupEvents_CreatedAtUtc DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_GameLineupEvents_Type CHECK (EventType IN ('Sign', 'Unlock'))
+        CONSTRAINT CK_GameLineupEvents_Type CHECK (EventType IN ('Sign', 'Unlock', 'AdminAdd'))
     );
 
     CREATE NONCLUSTERED INDEX IX_GameLineupEvents_GameTeam
     ON dbo.GameLineupEvents (GameId, TeamId, CreatedAtUtc DESC);
+END;
+
+IF OBJECT_ID('dbo.GameLineupEvents', 'U') IS NOT NULL
+   AND EXISTS (
+       SELECT 1
+       FROM sys.check_constraints
+       WHERE parent_object_id = OBJECT_ID('dbo.GameLineupEvents')
+         AND name = 'CK_GameLineupEvents_Type'
+         AND definition NOT LIKE '%AdminAdd%'
+   )
+BEGIN
+    ALTER TABLE dbo.GameLineupEvents DROP CONSTRAINT CK_GameLineupEvents_Type;
+    ALTER TABLE dbo.GameLineupEvents
+        ADD CONSTRAINT CK_GameLineupEvents_Type
+        CHECK (EventType IN ('Sign', 'Unlock', 'AdminAdd'));
 END;

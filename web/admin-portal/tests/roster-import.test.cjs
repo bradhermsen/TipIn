@@ -82,6 +82,20 @@ test("CSV import rows are converted to typed API values", () => {
   ]);
 });
 
+test("CSV import converts school-year grade names and abbreviations", () => {
+  const context = rosterHarness();
+  vm.runInContext(`
+    result = buildRosterImportPlayers([
+      { fullname: "Fresh Player", position: "F", jerseynumber: "1", grade: "FR" },
+      { fullname: "Soph Player", position: "F", jerseynumber: "2", grade: "sophomore" },
+      { fullname: "Junior Player", position: "D", jerseynumber: "3", grade: "jr." },
+      { fullname: "Senior Player", position: "G", jerseynumber: "4", grade: "Senior" }
+    ]);
+  `, context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.result.map(player => player.grade))), [9, 10, 11, 12]);
+});
+
 test("CSV import rows default to every selected team", () => {
   const context = rosterHarness();
   vm.runInContext(`
@@ -100,6 +114,40 @@ test("CSV import rows default to every selected team", () => {
       teamIds: ["jv", "varsity"],
     },
   ]);
+});
+
+test("import preview uses compact team and result labels", () => {
+  const context = rosterHarness();
+  vm.runInContext(`
+    labels = [
+      getRosterImportTeamLabel({ name: "Mankato East", levelName: "JV" }, "team-1"),
+      getRosterImportTeamLabel({ name: "Mankato East", levelName: "Varsity" }, "team-2")
+    ];
+    results = ["new", "existing", "alreadyAssigned", "excluded", "gradeConflict"]
+      .map(getRosterImportResultLabel);
+  `, context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.labels)), ["JV", "Varsity"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.results)), ["New", "Add", "Skip", "Skip", "Fix"]);
+});
+
+test("inline import edits update the preview payload values", () => {
+  const context = rosterHarness();
+  vm.runInContext(`
+    player = { fullName: "Old Name", jerseyNumber: 1, position: "F", grade: 9 };
+    setRosterImportPlayerField(player, "fullName", "  New Name  ");
+    setRosterImportPlayerField(player, "jerseyNumber", "22");
+    setRosterImportPlayerField(player, "position", "D");
+    setRosterImportPlayerField(player, "grade", "12");
+    result = player;
+  `, context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.result)), {
+    fullName: "New Name",
+    jerseyNumber: 22,
+    position: "D",
+    grade: 12,
+  });
 });
 
 test("roster API sends the same additive payload for preview and import", async () => {

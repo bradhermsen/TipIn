@@ -191,11 +191,13 @@ private:
     }
 };
 
-enum class RecoveryAction { None, Reconnect, Reinitialize, EnableAp };
+enum class RecoveryAction { None, Reconnect, Reinitialize, EnableAp, DisableAp };
 
 struct WifiRecovery {
     bool outage = false;
     bool fallbackAp = false;
+    bool connectionStable = false;
+    uint32_t connectedAt = 0;
     uint32_t outageAt = 0;
     uint32_t attemptedAt = 0;
     uint32_t reinitializedAt = 0;
@@ -204,15 +206,28 @@ struct WifiRecovery {
     void begin(uint32_t now, bool apActive) {
         outage = true;
         fallbackAp = apActive;
+        connectionStable = false;
         outageAt = attemptedAt = reinitializedAt = apAttemptedAt = now;
     }
 
     RecoveryAction next(bool configured, bool testing, bool connected, uint32_t now) {
-        if (!configured || testing) return RecoveryAction::None;
-        if (connected) {
-            outage = false;
+        if (!configured || testing) {
+            connectionStable = false;
             return RecoveryAction::None;
         }
+        if (connected) {
+            outage = false;
+            if (!connectionStable) {
+                connectionStable = true;
+                connectedAt = now;
+            }
+            if (fallbackAp && now - connectedAt >= 30000) {
+                connectedAt = now;
+                return RecoveryAction::DisableAp;
+            }
+            return RecoveryAction::None;
+        }
+        connectionStable = false;
         if (!outage) begin(now, fallbackAp);
         if (!fallbackAp && now - outageAt >= 120000 && now - apAttemptedAt >= 30000) {
             apAttemptedAt = now;

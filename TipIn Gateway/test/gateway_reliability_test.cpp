@@ -207,6 +207,40 @@ void testRecovery() {
     assert(recovery.next(true, false, false, 150000) == RecoveryAction::EnableAp);
 }
 
+void testSetupApShutdown() {
+    WifiRecovery recovery;
+    recovery.begin(0, true);
+    assert(recovery.next(true, false, true, 0) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 29999) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 30000) == RecoveryAction::DisableAp);
+    assert(recovery.fallbackAp); // Driver must confirm shutdown.
+    assert(recovery.next(true, false, true, 59999) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 60000) == RecoveryAction::DisableAp);
+    recovery.fallbackAp = false;
+    assert(recovery.next(true, false, true, 90000) == RecoveryAction::None);
+    assert(recovery.next(true, false, false, 100000) == RecoveryAction::None);
+    assert(recovery.next(true, false, false, 219999) != RecoveryAction::EnableAp);
+    assert(recovery.next(true, false, false, 220000) == RecoveryAction::EnableAp);
+
+    recovery.begin(0, true);
+    assert(recovery.next(true, false, true, 100) == RecoveryAction::None);
+    assert(recovery.next(true, false, false, 30000) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 30100) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 60099) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 60100) == RecoveryAction::DisableAp);
+
+    recovery.begin(0, true);
+    assert(recovery.next(false, false, true, 100000) == RecoveryAction::None);
+    assert(recovery.next(true, true, true, 100000) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 100001) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 130001) == RecoveryAction::DisableAp);
+
+    recovery.begin(0, true);
+    assert(recovery.next(true, false, true, UINT32_MAX - 10000) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 19998) == RecoveryAction::None);
+    assert(recovery.next(true, false, true, 19999) == RecoveryAction::DisableAp);
+}
+
 int main() {
     testHttpHistory();
     testLiveness();
@@ -214,5 +248,6 @@ int main() {
     testBoundedHistory();
     testSameIpReconnects();
     testRecovery();
-    puts("PASS: 20-IP history, 500 admin reconnects, independent same-IP liveness, backpressure, eviction, Wi-Fi recovery and rollover.");
+    testSetupApShutdown();
+    puts("PASS: client history, liveness, Wi-Fi recovery, stable-connection AP shutdown, retries and rollover.");
 }

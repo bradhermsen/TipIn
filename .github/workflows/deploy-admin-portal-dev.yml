@@ -38,6 +38,13 @@ jobs:
               node --check "$script"
             done
 
+      - name: Build local PDF assets and run admin-portal tests
+        working-directory: web/admin-portal
+        run: |
+          npm ci
+          npm test
+          npm run build
+
       - name: Validate deploy settings
         shell: bash
         run: |
@@ -75,7 +82,7 @@ jobs:
         with:
           azure_static_web_apps_api_token: ${{ env.SWA_API_TOKEN }}
           action: upload
-          app_location: web/admin-portal
+          app_location: web/admin-portal/dist
           api_location: ""
           output_location: ""
           skip_app_build: true

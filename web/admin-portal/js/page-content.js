@@ -1140,7 +1140,7 @@ window.PageContentRegistry.rostersModals = () => `
             </button>
 
             <button id="rm-upload-roster" class="nf-btn nf-btn-secondary">
-              Upload Roster CSV
+              Upload Roster CSV or PDF
             </button>
 
             <button id="rm-download-sample" class="nf-btn nf-btn-secondary">
@@ -1151,7 +1151,7 @@ window.PageContentRegistry.rostersModals = () => `
               Refresh Jersey Numbers
             </button>
 
-            <input id="rm-upload-input" type="file" accept=".csv,text/csv" style="display:none;" />
+            <input id="rm-upload-input" type="file" accept=".csv,text/csv,.pdf,application/pdf" style="display:none;" />
           </div>
 
           <!-- ROSTER TABLE -->

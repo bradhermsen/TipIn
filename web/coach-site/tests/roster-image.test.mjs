@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRosterText, validateImportRow, ROSTER_COLUMNS, setRosterColumn } from "../js/roster-image-parser.js";
+import { normalizeRosterGrade, parseRosterText, validateImportRow, ROSTER_COLUMNS, setRosterColumn } from "../js/roster-image-parser.js";
+import { parseMshslRosterLines } from "../js/pdf-roster.js";
 
 test("parses printed roster lines but requires editable review", () => {
   const rows = parseRosterText("Jersey Name Position Grade\n12 Alex Smith F 10\n#1 Taylor Jones G 11\n22 Riley van Buren D\n3 Smith, Sam G 12");
@@ -23,6 +24,29 @@ test("supports name-first rows without confusing a low jersey number with grade"
     assert.equal(row.position, "G");
     assert.equal(row.grade, grade);
   }
+});
+
+test("converts school-year grade names and abbreviations", () => {
+  assert.deepEqual(
+    ["FR", "freshman", "SO", "sophomore", "JR.", "Junior", "sr", "SENIOR"].map(normalizeRosterGrade),
+    [9, 9, 10, 10, 11, 11, 12, 12],
+  );
+  const rows = parseRosterText("1 Alex Fresh F FR\n2 Jamie Soph D SO\n3 Jordan Junior F JR\n4 Taylor Senior G SR");
+  assert.deepEqual(rows.map(row => row.grade), ["9", "10", "11", "12"]);
+  rows.forEach(row => assert.equal(validateImportRow(row), null));
+});
+
+test("parses text-based MSHSL PDF lines into normalized players", () => {
+  assert.deepEqual(parseMshslRosterLines([
+    "Mankato East Boys Hockey",
+    "Name Grade Position No.",
+    "Brady Olson SR G 1",
+    "Keegan Marshall JR D 3",
+    "Assistant Coach Pat Example",
+  ]), [
+    { source: "Brady Olson SR G 1", fullName: "Brady Olson", jerseyNumber: "1", position: "G", grade: "12" },
+    { source: "Keegan Marshall JR D 3", fullName: "Keegan Marshall", jerseyNumber: "3", position: "D", grade: "11" },
+  ]);
 });
 
 function permutations(values) {

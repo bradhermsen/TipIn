@@ -56,4 +56,23 @@ const CoachAccessApi = {
       throw new Error(await this.readError(res, `Failed to unlock lineup (${res.status})`));
     }
   },
+
+  async getGameRoster(gameId, teamId) {
+    const res = await authFetch(`/lineup-admin/games/${gameId}/teams/${teamId}/roster`);
+    if (!res.ok) {
+      throw new Error(await this.readError(res, `Failed to load game roster (${res.status})`));
+    }
+    return await res.json();
+  },
+
+  async addGameParticipants(gameId, teamId, expectedVersion, playerIds, reason) {
+    const res = await authFetch(`/lineup-admin/games/${gameId}/teams/${teamId}/participants`, {
+      method: "POST",
+      body: JSON.stringify({ expectedVersion, playerIds, reason }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.readError(res, `Failed to update game roster (${res.status})`));
+    }
+    return await res.json();
+  },
 };

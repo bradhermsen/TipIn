@@ -26,7 +26,10 @@ deduplication, repeated admin reconnects, independent same-IP session health,
 recent/inactive boundary, live-IP-safe eviction, matching
 pong-only liveness, authentication/pong/congestion deadlines, Wi-Fi escalation
 boundaries, suppression during configuration tests, restored connections, and
-32-bit millis rollover. They do not prove physical Wi-Fi or async socket recovery.
+32-bit millis rollover. Setup AP shutdown tests cover 30 seconds of continuous
+station connectivity, interrupted connections, shutdown retries, configuration
+test suppression, unconfigured setup mode, and renewed outage fallback.
+They do not prove physical Wi-Fi or async socket recovery.
 
 gateway_clients_json_test.cpp additionally tests the actual API serializer with
 ArduinoJson (restored by the normal firmware build). From the same scratch folder:
@@ -60,6 +63,10 @@ unauthenticated requests to /api/clients, a normal viewer's matching pongs,
 viewer reconnects, and an isolated test access point outage. Verify reconnect
 attempts at 10 seconds, radio reinitialization at 60 seconds, and a setup AP
 after 120 seconds (30 seconds on boot), with scoreboard operation continuing.
+After station connectivity returns and remains stable for 30 seconds, verify
+the setup SSID disappears, setupApActive becomes false, and clients on the
+saved Wi-Fi stay connected. A later prolonged outage must restore the setup AP.
+During initial setup and connection tests, the setup AP must remain available.
 Run a multi-hour soak with the tablet and admin page, recording heap minima,
 disconnect reasons, reconnect/reinitialize counts, and skipped frames. A build
 and host tests alone cannot establish that the previously observed outage is fixed.

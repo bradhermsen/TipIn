@@ -199,6 +199,28 @@ namespace TipInAPI.Functions
             return await ToResponseAsync(req, await _service.UnlockAsync(gameId, teamId, caller!.UserId, body.Reason));
         }
 
+        [Function("AdminGetGameRoster")]
+        public async Task<HttpResponseData> AdminGetGameRoster(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "lineup-admin/games/{gameId:guid}/teams/{teamId:guid}/roster")] HttpRequestData req,
+            Guid gameId, Guid teamId)
+        {
+            var (_, error) = await AuthorizeCoachAsync(req, teamId, true);
+            if (error != null) return error;
+            return await ToResponseAsync(req, await _service.GetAdminGameRosterAsync(gameId, teamId));
+        }
+
+        [Function("AdminAddGameParticipants")]
+        public async Task<HttpResponseData> AdminAddGameParticipants(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "lineup-admin/games/{gameId:guid}/teams/{teamId:guid}/participants")] HttpRequestData req,
+            Guid gameId, Guid teamId)
+        {
+            var (caller, error) = await AuthorizeCoachAsync(req, teamId, true);
+            if (error != null) return error;
+            var body = await ReadBodyAsync<AddGameParticipantsRequest>(req);
+            if (body == null) return await AuthorizationHelper.BadRequestResponse(req, "Invalid JSON payload");
+            return await ToResponseAsync(req, await _service.AddParticipantsAsync(gameId, teamId, caller!.UserId, body));
+        }
+
         // Tablet
 
         [Function("TabletGetLineup")]

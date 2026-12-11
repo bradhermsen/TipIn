@@ -16,5 +16,7 @@
     <ProjectReference Include="..\TipInAPI\TipInAPI.csproj" />
     <None Include="..\TipInAPI\Infrastructure\Database\CreateCoachReminderDeliveries.sql"
           Link="CreateCoachReminderDeliveries.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\TipInAPI\Infrastructure\Database\AddGameStatCorrections.sql"
+          Link="AddGameStatCorrections.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

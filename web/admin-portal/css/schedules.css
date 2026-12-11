@@ -506,6 +506,248 @@
   margin-top: 2px;
 }
 
+.stat-correction-overlay {
+  z-index: 12000;
+}
+
+.stat-correction-reason-overlay {
+  z-index: 12010;
+}
+
+.stat-correction-reason-modal {
+  width: min(92vw, 560px);
+  max-width: 560px;
+}
+
+.stat-correction-reason-modal .nf-modal-body {
+  display: grid;
+  gap: 10px;
+}
+
+.stat-correction-reason-modal .nf-input {
+  width: 100%;
+  margin: 0;
+}
+
+.stat-correction-reason-status {
+  min-height: 1.25em;
+}
+
+.stat-correction-reason-status.error {
+  color: #ff9a9a;
+}
+
+.stat-correction-modal {
+  width: min(96vw, 1100px);
+  max-width: 1100px;
+  max-height: 94vh;
+}
+
+.stat-correction-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow: auto;
+}
+
+.stat-correction-subtitle {
+  margin: 4px 0 0;
+  color: var(--nf-text-muted);
+}
+
+.stat-correction-warning,
+.stat-recipient-warning {
+  padding: 12px 14px;
+  border: 1px solid #d89d36;
+  border-left-width: 4px;
+  border-radius: 6px;
+  background: rgba(216, 157, 54, 0.12);
+  color: #ffe0a6;
+}
+
+.stat-correction-section {
+  padding: 14px;
+  border: 1px solid var(--nf-border-light);
+  border-radius: var(--nf-radius-md);
+  background: #0f192d;
+}
+
+.stat-correction-section h3 {
+  margin: 0 0 10px;
+}
+
+.stat-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stat-section-heading .nf-btn {
+  flex: 0 0 auto;
+}
+
+.stat-table-wrap {
+  overflow: visible;
+}
+
+.stat-edit-table {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.stat-penalty-table {
+  min-width: 0;
+}
+
+.stat-edit-table thead {
+  display: none;
+}
+
+.stat-edit-table tbody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.stat-edit-table tr {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--nf-border-light);
+  border-radius: 8px;
+  background: #14213a;
+}
+
+.stat-edit-table td {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 0;
+  border: 0;
+}
+
+.stat-edit-table td[data-label]::before {
+  content: attr(data-label);
+  color: var(--nf-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.stat-edit-table .nf-input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.stat-edit-table .stat-period,
+.stat-edit-table .stat-duration,
+.stat-edit-table .stat-time,
+.stat-edit-table .stat-shot {
+  width: 100%;
+  min-width: 0;
+}
+
+.stat-edit-table .stat-row-actions {
+  grid-column: 1 / -1;
+  justify-items: end;
+}
+
+.stat-edit-table .stat-empty-row {
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--nf-text-muted);
+}
+
+.stat-shot-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.stat-shot-groups fieldset {
+  border: 1px solid var(--nf-border-light);
+  border-radius: 6px;
+}
+
+.stat-shot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.stat-shot-grid label {
+  display: grid;
+  gap: 4px;
+}
+
+.stat-recipient-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.stat-recipient-list span {
+  padding: 4px 8px;
+  border: 1px solid #325d92;
+  border-radius: 999px;
+  background: #14213a;
+}
+
+.stat-history-item {
+  display: grid;
+  gap: 5px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--nf-border-light);
+}
+
+.stat-history-item:last-child {
+  border-bottom: 0;
+}
+
+.stat-email-failed,
+#statCorrectionStatus.error {
+  color: #ff9a9a;
+}
+
+.stat-retry-email {
+  margin-left: 8px;
+}
+
+.stat-help,
+.stat-correction-empty {
+  color: var(--nf-text-muted);
+  font-size: 12px;
+}
+
+.stat-correction-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+
+#statCorrectionStatus {
+  min-height: 1.25em;
+}
+
+.stat-correction-footer .nf-btn {
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .stat-section-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .stat-section-heading .nf-btn {
+    width: 100%;
+  }
+}
+
 .schedules-empty {
   border: 1px dashed var(--nf-border-light);
   border-radius: var(--nf-radius-md);

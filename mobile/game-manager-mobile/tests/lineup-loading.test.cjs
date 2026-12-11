@@ -204,6 +204,46 @@ test("pull-to-refresh reloads authoritative lineup status with the current acces
   assert.equal(calls[0][2], true);
 });
 
+test("lineup version comparison detects only newer server rosters", () => {
+  const context = load(["findChangedLineupTeamIds"], {});
+  const changed = context.findChangedLineupTeamIds(
+    {
+      home: { version: 3, locked: true },
+      away: { version: 5, locked: true },
+    },
+    {
+      home: { version: 4, locked: true },
+      away: { version: 5, locked: false },
+    },
+  );
+  assert.deepEqual([...changed], ["home"]);
+});
+
+test("reload does not check for roster updates before authoritative versions load", async () => {
+  let fetched = false;
+  const context = load(["checkForRosterUpdates"], {
+    rosterUpdateCheckInFlightRef: { current: false },
+    nextGame: { gameId: "game" },
+    session: { code: "GM-FIXTURE" },
+    isRosterStatusLoaded: false,
+    fetchSavedLineup: async () => {
+      fetched = true;
+      return { version: 1, locked: true };
+    },
+  });
+
+  await context.checkForRosterUpdates();
+  assert.equal(fetched, false);
+});
+
+test("dashboard provides automatic roster update and manual refresh controls", () => {
+  const appSource = fs.readFileSync(path.join(__dirname, "..", "App.tsx"), "utf8");
+  assert.match(appSource, /setInterval\(\(\) => void checkForRosterUpdates\(\), 30000\)/);
+  assert.match(appSource, /Apply Roster Update/);
+  assert.match(appSource, /Refresh Game Roster/);
+  assert.match(appSource, /currentGoalieByTeam/);
+});
+
 test("login forwards the entered code even though setSession has not updated the render", async () => {
   const calls = [];
   const context = load(["handleLoginSuccess"], {

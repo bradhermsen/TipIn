@@ -916,6 +916,8 @@ function initTeamsPage() {
         getAccessCodeSuffix(team.gameManagerCode);
       document.getElementById("team-stat-code").value =
         getAccessCodeSuffix(team.statManagerCode);
+      document.getElementById("team-notes").value = team.notes ?? "";
+      document.getElementById("team-active").checked = team.isActive !== false;
       window.currentTeamIsExternal = !!team.isExternal;
       applyTeamMascotRules();
     },
@@ -1025,6 +1027,7 @@ async function openEditTeam(id) {
     if (modalOverlay) {
       modalOverlay.dataset.teamId = id;
     }
+    AdminPage.config.clearForm();
     AdminPage.config.populateForm(team);
 
     document.getElementById("teamModalTitle").textContent = "Edit Team";

@@ -88,6 +88,7 @@ test('full snapshot recovery restores the saved goalie and pulled state into the
     scoreboardGatewaySettings: { enabled: true }, activeApiBase: 'https://test/api',
     lockSessionGameMode: session => session, normalizeShotsByPeriod: shots => shots,
     periodControllerStateRef: { current: '' },
+    officialClockArmedRef: { current: false },
   };
   for (const key of [
     'Session', 'NextGame', 'ActiveRosterTeam', 'RostersByTeam', 'CoachesByTeam',

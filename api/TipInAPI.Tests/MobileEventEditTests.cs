@@ -78,7 +78,8 @@ namespace TipInAPI.Tests
                     eventType, teamId = db.VisitorTeamId, playerId = newPlayer,
                     assist1Id = assist, assist2Id = (Guid?)null, strength = "Power Play",
                     period = 2, timeInPeriod = "09:30", infraction = "Tripping", durationMinutes = 5,
-                    penaltyType = "Major", suspensionBehavior = "review", requiresRefereeNotes = true, reviewRequired = true
+                    penaltyType = "Major", suspensionBehavior = "review", requiresRefereeNotes = true, reviewRequired = true,
+                    goalPenaltyDisposition = "NoTimeServedDueToGoal", relatedGoalClientEventId = "goal-local"
                 });
                 var eventRef = useClientRef ? clientRef : eventId.ToString();
                 Assert.Equal(HttpStatusCode.NoContent, (await mobile.UpdateGameEventForMobile(request, game, eventRef)).StatusCode);
@@ -91,6 +92,8 @@ namespace TipInAPI.Tests
                 {
                     Assert.Equal("Major", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.PenaltyType') FROM GameEvents WHERE Id=@eventId", new { eventId }));
                     Assert.Equal("true", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.ReviewRequired') FROM GameEvents WHERE Id=@eventId", new { eventId }));
+                    Assert.Equal("NoTimeServedDueToGoal", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.GoalPenaltyDisposition') FROM GameEvents WHERE Id=@eventId", new { eventId }));
+                    Assert.Equal("goal-local", conn.ExecuteScalar<string>("SELECT JSON_VALUE(Details,'$.RelatedGoalClientEventId') FROM GameEvents WHERE Id=@eventId", new { eventId }));
                 }
 
                 var summary = await publicView.GetSummary(new TestRequest(new TestContext(services)), game);
@@ -105,6 +108,8 @@ namespace TipInAPI.Tests
                 {
                     Assert.Equal("Tripping", row.GetProperty("infraction").GetString());
                     Assert.Equal(5, row.GetProperty("durationMinutes").GetInt32());
+                    Assert.Equal("NoTimeServedDueToGoal", row.GetProperty("goalPenaltyDisposition").GetString());
+                    Assert.Equal("goal-local", row.GetProperty("relatedGoalClientEventId").GetString());
                 }
                 else
                 {
@@ -185,6 +190,41 @@ namespace TipInAPI.Tests
                 (await mobile.UpdateGameEventForMobile(request, Guid.NewGuid(), "event")).StatusCode);
         }
 
+        [Fact]
+        public async Task CompleteGameRetryDoesNotDuplicateNotesOrScoresheet()
+        {
+            using var db = new TestDatabase();
+            using var services = CreateServices();
+            var email = new RecordingEmailService();
+            var mobile = new MobileGameManagerFunctions(
+                db.Factory, email, new EmptySummaryReportService(), null!, null!, null!);
+            var game = db.AddGame(db.HostTeamId, db.VisitorTeamId, 0, "In Progress");
+            var completionRequestId = Guid.NewGuid();
+            var payload = new
+            {
+                completionRequestId,
+                notes = "Finalization note",
+                emailDispatch = new
+                {
+                    to = new[] { "scores@example.com" },
+                    subject = "Final scoresheet"
+                }
+            };
+
+            var first = await mobile.CompleteGameForMobile(await Request(services, payload), game);
+            var retry = await mobile.CompleteGameForMobile(await Request(services, payload), game);
+
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+            Assert.Single(email.Messages);
+            using var conn = db.Factory.CreateConnection();
+            Assert.Equal("Finalization note",
+                conn.ExecuteScalar<string>("SELECT Notes FROM Games WHERE GameId=@game", new { game }));
+            Assert.Equal(1, conn.ExecuteScalar<int>(
+                "SELECT COUNT(*) FROM GameScoresheetDeliveries WHERE DeliveryId=@completionRequestId",
+                new { completionRequestId }));
+        }
+
         private static async Task<TestRequest> Request(IServiceProvider services, object body)
         {
             var request = new TestRequest(new TestContext(services));
@@ -214,6 +254,27 @@ namespace TipInAPI.Tests
             public Task UpdateAsync(Guid id, TeamCreateUpdateDto dto) => throw new NotSupportedException();
             public Task DeleteAsync(Guid id) => throw new NotSupportedException();
             public Task<IEnumerable<Team>> GetTeamsByOrganizationAsync(Guid organizationId) => throw new NotSupportedException();
+        }
+
+        private sealed class RecordingEmailService : IEmailService
+        {
+            public List<EmailSendRequest> Messages { get; } = new();
+            public Task SendAsync(EmailSendRequest request)
+            {
+                Messages.Add(request);
+                return Task.CompletedTask;
+            }
+            public Task<EmailServerSettings> GetSettingsAsync(bool includeSecret = false) => throw new NotSupportedException();
+            public Task<EmailServerSettings> SaveSettingsAsync(EmailServerSettings settings) => throw new NotSupportedException();
+            public Task<IReadOnlyList<MediaOutletRecipient>> GetMediaOutletsAsync() => throw new NotSupportedException();
+            public Task<IReadOnlyList<MediaOutletRecipient>> SaveMediaOutletsAsync(IEnumerable<MediaOutletRecipient> outlets) => throw new NotSupportedException();
+        }
+
+        private sealed class EmptySummaryReportService : IGameSummaryReportService
+        {
+            public Task<GameSummaryReport?> BuildReportAsync(Guid gameId) => Task.FromResult<GameSummaryReport?>(null);
+            public byte[] BuildPdf(GameSummaryReport report) => throw new NotSupportedException();
+            public string BuildEmailBody(GameSummaryReport report) => throw new NotSupportedException();
         }
 
         private static ServiceProvider CreateServices()

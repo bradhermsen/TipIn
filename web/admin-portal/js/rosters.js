@@ -25,6 +25,7 @@ let rosterImportState = {
   preview: null,
   managerBackup: null,
 };
+let rosterImportPreviewSequence = 0;
 
 let globalFilters = {
   search: "",
@@ -1155,6 +1156,23 @@ function normalizeRosterPosition(value) {
   return null;
 }
 
+function normalizeRosterGrade(value) {
+  const normalized = (value ?? "").toString().trim().replace(/\.$/, "").toUpperCase();
+  const gradeNames = {
+    FR: 9,
+    FRESHMAN: 9,
+    SO: 10,
+    SOPHOMORE: 10,
+    JR: 11,
+    JUNIOR: 11,
+    SR: 12,
+    SENIOR: 12,
+  };
+  if (Object.hasOwn(gradeNames, normalized)) return gradeNames[normalized];
+  const grade = Number.parseInt(normalized, 10);
+  return Number.isFinite(grade) ? grade : null;
+}
+
 function downloadRosterSampleCsv() {
   const sample = [
     "fullName,position,jerseyNumber,grade",
@@ -1209,12 +1227,11 @@ function getSelectedRosterImportTeamIds() {
 function buildRosterImportPlayers(rows, teamIds) {
   return rows.map((row) => {
     const jerseyNumber = Number.parseInt(row.jerseynumber, 10);
-    const grade = Number.parseInt(row.grade, 10);
     return {
       fullName: (row.fullname || "").toString().trim(),
       position: normalizeRosterPosition(row.position),
       jerseyNumber: Number.isFinite(jerseyNumber) ? jerseyNumber : null,
-      grade: Number.isFinite(grade) ? grade : null,
+      grade: normalizeRosterGrade(row.grade),
       ...(Array.isArray(teamIds) ? { teamIds: [...teamIds] } : {}),
     };
   });
@@ -1232,6 +1249,31 @@ function resetRosterImportPreview() {
   if (action) {
     action.textContent = "Preview Import";
     action.disabled = false;
+  }
+}
+
+function getRosterImportResultLabel(status) {
+  if (status === "new") return "New";
+  if (status === "existing") return "Add";
+  if (status === "alreadyAssigned" || status === "excluded") return "Skip";
+  return "Fix";
+}
+
+function getRosterImportTeamLabel(team, fallback) {
+  return (team?.levelName || team?.name || fallback || "").toString().trim();
+}
+
+function setRosterImportPlayerField(player, field, value) {
+  if (field === "fullName") {
+    player.fullName = value.toString().trim();
+    return;
+  }
+  if (field === "position") {
+    player.position = value || null;
+    return;
+  }
+  if (field === "jerseyNumber" || field === "grade") {
+    player[field] = value === "" ? null : Number(value);
   }
 }
 
@@ -1266,18 +1308,19 @@ function renderRosterImportPreview(preview) {
 
   const teamColumns = preview.teamIds.map((teamId) => {
     const team = allTeams.find((candidate) => candidate.teamId === teamId);
-    const label = team
-      ? [team.name, team.levelName].filter(Boolean).join(" ")
-      : teamId;
+    const label = getRosterImportTeamLabel(team, teamId);
     return { teamId, label };
   });
 
   rows.innerHTML = `
-    <table class="data-table">
+    <table class="data-table roster-import-preview-table">
       <thead>
         <tr>
-          <th>Line</th>
+          <th>Ln</th>
           <th>Player</th>
+          <th>#</th>
+          <th>Pos</th>
+          <th>Yr</th>
           ${teamColumns.map((team) =>
             `<th>${escapeRosterImportHtml(team.label)}</th>`).join("")}
           <th>Status</th>
@@ -1285,29 +1328,81 @@ function renderRosterImportPreview(preview) {
         </tr>
       </thead>
       <tbody>
-        ${preview.players.map((player) => `
+        ${preview.players.map((player, playerIndex) => {
+          const importPlayer = rosterImportState.players[playerIndex] || {};
+          const result = getRosterImportResultLabel(player.status);
+          return `
           <tr>
-            <td>${player.lineNumber}</td>
-            <td>${escapeRosterImportHtml(player.fullName)}</td>
+            <td class="roster-import-line">${player.lineNumber}</td>
+            <td>
+              <input type="text" class="nf-input roster-import-player-field roster-import-player-name"
+                data-player-index="${playerIndex}" data-field="fullName"
+                value="${escapeRosterImportHtml(importPlayer.fullName || player.fullName)}"
+                aria-label="Player name for line ${player.lineNumber}" />
+            </td>
+            <td>
+              <input type="number" class="nf-input roster-import-player-field roster-import-number"
+                data-player-index="${playerIndex}" data-field="jerseyNumber" min="0" max="99"
+                value="${escapeRosterImportHtml(importPlayer.jerseyNumber ?? "")}"
+                aria-label="Jersey number for ${escapeRosterImportHtml(player.fullName)}" />
+            </td>
+            <td>
+              <select class="nf-input roster-import-player-field roster-import-position"
+                data-player-index="${playerIndex}" data-field="position"
+                aria-label="Position for ${escapeRosterImportHtml(player.fullName)}">
+                ${[
+                  ["", "-"],
+                  ["F", "F"],
+                  ["D", "D"],
+                  ["G", "G"],
+                ].map(([value, label]) =>
+                  `<option value="${value}" ${importPlayer.position === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>
+            </td>
+            <td>
+              <select class="nf-input roster-import-player-field roster-import-grade"
+                data-player-index="${playerIndex}" data-field="grade"
+                aria-label="Grade or year for ${escapeRosterImportHtml(player.fullName)}">
+                ${[
+                  ["", "-"],
+                  [9, "9"],
+                  [10, "10"],
+                  [11, "11"],
+                  [12, "12"],
+                ].map(([value, label]) =>
+                  `<option value="${value}" ${importPlayer.grade === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>
+            </td>
             ${teamColumns.map((team) => `
-              <td>
+              <td class="roster-import-team-cell">
                 <input
                   type="checkbox"
                   class="roster-import-player-team"
-                  data-player-index="${player.lineNumber - 2}"
+                  data-player-index="${playerIndex}"
                   data-team-id="${team.teamId}"
                   ${player.selectedTeamIds.includes(team.teamId) ? "checked" : ""}
                   aria-label="${escapeRosterImportHtml(`${player.fullName}: ${team.label}`)}"
                 />
               </td>
             `).join("")}
-            <td>${escapeRosterImportHtml(statusLabels[player.status] || player.status)}</td>
-            <td>${escapeRosterImportHtml(player.message)}</td>
+            <td title="${escapeRosterImportHtml(player.message)}">${escapeRosterImportHtml(statusLabels[player.status] || player.status)}</td>
+            <td title="${escapeRosterImportHtml(player.message)}"><strong>${result}</strong></td>
           </tr>
-        `).join("")}
+        `; }).join("")}
       </tbody>
     </table>
   `;
+
+  document.querySelectorAll(".roster-import-player-field").forEach((field) => {
+    field.onchange = async () => {
+      const playerIndex = Number.parseInt(field.dataset.playerIndex, 10);
+      const player = rosterImportState.players[playerIndex];
+      if (!player) return;
+      setRosterImportPlayerField(player, field.dataset.field, field.value);
+      rosterImportState.preview = null;
+      await previewRosterImport();
+    };
+  });
 
   document.querySelectorAll(".roster-import-player-team").forEach((checkbox) => {
     checkbox.onchange = async () => {
@@ -1322,6 +1417,7 @@ function renderRosterImportPreview(preview) {
         selected.delete(checkbox.dataset.teamId);
       }
       player.teamIds = [...selected];
+      rosterImportState.preview = null;
       await previewRosterImport();
     };
   });
@@ -1341,11 +1437,15 @@ function closeRosterImportModal() {
     preview: null,
     managerBackup: null,
   };
+  rosterImportPreviewSequence++;
 }
 
 async function previewRosterImport() {
+  const requestSequence = ++rosterImportPreviewSequence;
   const teamIds = getSelectedRosterImportTeamIds();
   if (teamIds.length === 0) {
+    rosterImportState.preview = null;
+    resetRosterImportPreview();
     showMessage("Select at least one destination team.", "warning", 3000);
     return;
   }
@@ -1368,9 +1468,11 @@ async function previewRosterImport() {
       teamIds,
       rosterImportState.players,
     );
+    if (requestSequence !== rosterImportPreviewSequence) return;
     rosterImportState.preview = preview;
     renderRosterImportPreview(preview);
   } catch (error) {
+    if (requestSequence !== rosterImportPreviewSequence) return;
     console.error("Roster import preview failed:", error);
     resetRosterImportPreview();
     showMessage(error.message || "Failed to preview roster import.", "error", 4500);
@@ -1492,10 +1594,10 @@ function openRosterImportModal(rows, selectedTeam) {
   openModal("rosterImportModalOverlay", "rosterImportModal");
 }
 
-async function importRosterFromCsvFile(file) {
+async function importRosterFromFile(file) {
   const uploadBtn = document.getElementById("rm-upload-roster");
   const inputEl = document.getElementById("rm-upload-input");
-  const originalBtnText = uploadBtn?.textContent || "Upload Roster CSV";
+  const originalBtnText = uploadBtn?.textContent || "Upload Roster CSV or PDF";
 
   try {
     const teamId = window.currentRosterTeamId;
@@ -1505,33 +1607,48 @@ async function importRosterFromCsvFile(file) {
     }
 
     if (!file) {
-      showMessage("Please select a CSV file.", "warning", 2500);
+      showMessage("Please select a CSV or PDF file.", "warning", 2500);
       return;
     }
 
     if (uploadBtn) {
       uploadBtn.disabled = true;
-      uploadBtn.textContent = "Uploading...";
+      uploadBtn.textContent = "Reading...";
     }
 
-    const csvText = await file.text();
-    const rows = parseCsvText(csvText);
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+    let rows;
+    if (isPdf) {
+      const { readMshslRosterPdf } = await import("/js/pdf-roster.js");
+      const result = await readMshslRosterPdf(file);
+      rows = result.players.map((player) => ({
+        fullname: player.fullName,
+        position: player.position,
+        jerseynumber: player.jerseyNumber,
+        grade: player.grade,
+      }));
+    } else {
+      if (file.type && file.type !== "text/csv" && !/\.csv$/i.test(file.name || "")) {
+        throw new Error("Choose a CSV or text-based MSHSL PDF file.");
+      }
+      const csvText = await file.text();
+      rows = parseCsvText(csvText);
+      if (!rows.length) {
+        showMessage("CSV file is empty.", "warning", 3000);
+        return;
+      }
 
-    if (!rows.length) {
-      showMessage("CSV file is empty.", "warning", 3000);
-      return;
-    }
-
-    const requiredHeaders = ["fullname", "position", "jerseynumber", "grade"];
-    const providedHeaders = Object.keys(rows[0] || {});
-    const missingHeaders = requiredHeaders.filter((h) => !providedHeaders.includes(h));
-    if (missingHeaders.length) {
-      showMessage(
-        `Missing required CSV columns: ${missingHeaders.join(", ")}. Expected: fullName, position, jerseyNumber, grade.`,
-        "warning",
-        5000,
-      );
-      return;
+      const requiredHeaders = ["fullname", "position", "jerseynumber", "grade"];
+      const providedHeaders = Object.keys(rows[0] || {});
+      const missingHeaders = requiredHeaders.filter((h) => !providedHeaders.includes(h));
+      if (missingHeaders.length) {
+        showMessage(
+          `Missing required CSV columns: ${missingHeaders.join(", ")}. Expected: fullName, position, jerseyNumber, grade.`,
+          "warning",
+          5000,
+        );
+        return;
+      }
     }
 
     const selectedTeam = allTeams.find((team) => team.teamId === teamId) || null;
@@ -1541,8 +1658,8 @@ async function importRosterFromCsvFile(file) {
 
     openRosterImportModal(rows, selectedTeam);
   } catch (error) {
-    console.error("Roster CSV upload failed:", error);
-    showMessage("Roster CSV upload failed. Please verify the file format.", "error", 4500);
+    console.error("Roster file upload failed:", error);
+    showMessage(error.message || "Roster upload failed. Please verify the file format.", "error", 5000);
   } finally {
     if (uploadBtn) {
       uploadBtn.disabled = false;
@@ -1554,7 +1671,7 @@ async function importRosterFromCsvFile(file) {
   }
 }
 
-function openRosterCsvPicker() {
+function openRosterFilePicker() {
   const inputEl = document.getElementById("rm-upload-input");
   if (!inputEl) {
     showMessage("Upload input is not available.", "error", 3000);
@@ -1737,7 +1854,7 @@ function initRosterModalButtons() {
 
   const uploadBtn = document.getElementById("rm-upload-roster");
   if (uploadBtn) {
-    uploadBtn.onclick = () => openRosterCsvPicker();
+    uploadBtn.onclick = () => openRosterFilePicker();
   }
 
   const downloadSampleBtn = document.getElementById("rm-download-sample");
@@ -1749,7 +1866,7 @@ function initRosterModalButtons() {
   if (uploadInput) {
     uploadInput.onchange = async (e) => {
       const file = e.target?.files?.[0] || null;
-      await importRosterFromCsvFile(file);
+      await importRosterFromFile(file);
     };
   }
 

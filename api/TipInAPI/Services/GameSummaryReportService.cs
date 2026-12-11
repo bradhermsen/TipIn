@@ -126,6 +126,8 @@ namespace TipInAPI.Services
                     gp.Infraction,
                     ISNULL(gp.DurationMinutes, 0) AS DurationMinutes,
                     JSON_VALUE(ge.Details, '$.PenaltyType') AS PenaltyType,
+                    JSON_VALUE(ge.Details, '$.GoalPenaltyDisposition') AS GoalPenaltyDisposition,
+                    JSON_VALUE(ge.Details, '$.RelatedGoalClientEventId') AS RelatedGoalClientEventId,
                     gp.Notes
                 FROM GamePenalties gp
                 LEFT JOIN GameEvents ge ON ge.Id = gp.EventId
@@ -726,13 +728,19 @@ namespace TipInAPI.Services
             var infraction = string.IsNullOrWhiteSpace(penalty.Infraction)
                 ? "Penalty"
                 : penalty.Infraction.Trim();
+            var goalDisposition = penalty.GoalPenaltyDisposition switch
+            {
+                "NoTimeServedDueToGoal" => " - No Time Served (Opposing Goal)",
+                "ServedNormally" => " - Full Penalty Served",
+                _ => string.Empty
+            };
 
             if (IsDisqualificationPenalty(penalty))
             {
-                return $"{infraction}, DQ";
+                return $"{infraction}, DQ{goalDisposition}";
             }
 
-            return $"{infraction}, {penalty.DurationMinutes} Min";
+            return $"{infraction}, {penalty.DurationMinutes} Min{goalDisposition}";
         }
 
         private static bool IsDisqualificationPenalty(PenaltySummaryLine penalty)

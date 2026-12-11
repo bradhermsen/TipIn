@@ -60,6 +60,43 @@
   cursor: pointer;
 }
 
+#rosterImportPreviewRows {
+  overflow: auto !important;
+}
+
+.roster-import-preview-table {
+  min-width: 860px;
+}
+
+.roster-import-preview-table th,
+.roster-import-preview-table td {
+  padding: 8px 6px;
+  vertical-align: middle;
+}
+
+.roster-import-preview-table .nf-input {
+  min-width: 0;
+  padding: 6px;
+}
+
+.roster-import-player-name {
+  width: 170px;
+}
+
+.roster-import-number {
+  width: 58px;
+}
+
+.roster-import-position,
+.roster-import-grade {
+  width: 62px;
+}
+
+.roster-import-line,
+.roster-import-team-cell {
+  text-align: center;
+}
+
 @media (max-width: 1100px) and (min-width: 769px) {
   #teamsRosterGroupedList .nf-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

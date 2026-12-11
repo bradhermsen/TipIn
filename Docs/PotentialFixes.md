@@ -24,10 +24,10 @@ later.
 
 | ID | Date Added | Area | Summary | Priority | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| FIX-001 | 2026-12-09 | Game Manager | Add a running penalty counter for players | Medium | Potential | Display a player's running game penalty total similarly to the new goal and assist counters. Confirm whether the counter represents penalty events, assessed penalties, or total penalty minutes. |
-| FIX-002 | 2026-12-09 | Game Manager | Delay goal and penalty button locking after the clock restarts | High | Potential | Keep the Goal and Penalty buttons available for 10 seconds after the clock restarts so additional events can be entered. Events entered during the delay must retain the clock time of the original stoppage rather than the advancing game clock. |
-| FIX-003 | 2026-12-09 | Game Manager | Handle a goal and opposing minor penalty at the same stoppage | High | Potential | If Team A receives a minor penalty at the same stoppage that Team B scores, record Team A's penalty but do not add penalty time to the game clock. Review hockey rules and existing coincidental/queued penalty behavior before implementation. |
-| FIX-004 | 2026-12-09 | Game Manager | Disable the Shots Event Feed filter by default | Low | Potential | Initialize the Shots filter as disabled while keeping Goals and Penalties visible. The scorekeeper can enable Shots when needed. |
+| FIX-001 | 2026-12-09 | Game Manager | Add a running penalty counter for players | Medium | Completed | Counts assessed penalty events chronologically by player and team. The first is unnumbered in the compact feed; later events show (2), (3), etc., and the event preview shows the ordinal. |
+| FIX-002 | 2026-12-09 | Game Manager | Delay goal and penalty button locking after the clock restarts | High | Completed | Goal and Penalty remain available for 10 seconds after either the tablet or scoreboard clock restarts. Entries opened during the grace period retain the period and clock time from the original stoppage. |
+| FIX-003 | 2026-12-09 | Game Manager | Handle a goal and opposing minor penalty at the same stoppage | High | Completed | An eligible opposing Minor or Bench Minor within five seconds of a goal asks whether the goal canceled the penalty time. Yes records no time served; No serves the full penalty. The decision is displayed and persisted; both entry orders are supported, while linked 2+10 and coincidental penalties are excluded. |
+| FIX-004 | 2026-12-09 | Game Manager | Disable the Shots Event Feed filter by default | Low | Completed | Shots now initialize hidden for each Game Manager session while Goals and Penalties remain visible. The scorekeeper can enable Shots when needed. |
 
 ## Adding an Item
 

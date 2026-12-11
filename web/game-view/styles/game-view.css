@@ -1186,7 +1186,16 @@ body,
 .game-view-event-filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.game-view-event-filter-label {
+  color: #d6e4fb;
+  font-size: 0.75rem;
+  font-weight: 800;
+  margin-right: 2px;
+  white-space: nowrap;
 }
 
 .game-view-event-filter {

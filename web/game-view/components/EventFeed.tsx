@@ -49,6 +49,7 @@ export function EventFeed({ events, collapsible = false }: Props) {
           aria-label="Event feed filters"
           hidden={!showContent}
         >
+          <span className="game-view-event-filter-label">Filter Feed</span>
           {(["shot", "goal", "penalty"] as const).map((eventType) => {
             const isEnabled = enabledEventTypes[eventType];
             const label =

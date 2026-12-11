@@ -175,12 +175,35 @@ namespace TipInAPI.Tests
                 DELETE FROM RosterAuditLog WHERE TeamId IN @teams;
                 DELETE FROM RosterEntries WHERE TeamId IN @teams;
                 DELETE FROM PlayerTeams WHERE TeamId IN @teams;
-                DELETE FROM Players WHERE OrganizationId IN @orgs;
                 DELETE FROM CoachInvitations WHERE TeamId IN @teams;
                 DELETE FROM GameLineupEvents WHERE TeamId IN @teams;
                 DELETE FROM GameLineups WHERE TeamId IN @teams;
                 DELETE FROM GameLiveStatus WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams);
+                IF OBJECT_ID('dbo.GameScoresheetDeliveries','U') IS NOT NULL
+                    DELETE FROM dbo.GameScoresheetDeliveries WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams);
+                IF OBJECT_ID('dbo.GameStatCorrections','U') IS NOT NULL
+                    DELETE FROM dbo.GameStatCorrections WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams);
+                IF OBJECT_ID('dbo.GameGoals','U') IS NOT NULL
+                    DELETE FROM dbo.GameGoals
+                    WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams)
+                       OR ScorerId IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs)
+                       OR Assist1Id IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs)
+                       OR Assist2Id IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs)
+                       OR GoalieId IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs);
+                IF OBJECT_ID('dbo.GamePenalties','U') IS NOT NULL
+                    DELETE FROM dbo.GamePenalties
+                    WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams)
+                       OR PlayerId IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs)
+                       OR ServedByPlayerId IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs);
+                IF OBJECT_ID('dbo.GameEvents','U') IS NOT NULL
+                    DELETE FROM dbo.GameEvents
+                    WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams)
+                       OR PlayerId IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs)
+                       OR SecondaryPlayerId IN (SELECT PlayerId FROM Players WHERE OrganizationId IN @orgs);
+                IF OBJECT_ID('dbo.GameStatsSnapshots','U') IS NOT NULL
+                    DELETE FROM dbo.GameStatsSnapshots WHERE GameId IN (SELECT GameId FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams);
                 DELETE FROM Games WHERE HomeTeamId IN @teams OR AwayTeamId IN @teams;
+                DELETE FROM Players WHERE OrganizationId IN @orgs;
                 DELETE FROM CoachTeams WHERE TeamId IN @teams;
                 DELETE FROM CoachTeams WHERE UserId IN (SELECT Id FROM Users WHERE Email LIKE @emailLike);
                 DELETE FROM RefreshTokens WHERE UserId IN (SELECT Id FROM AuthUsers WHERE Email LIKE @emailLike);

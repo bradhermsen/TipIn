@@ -33,6 +33,7 @@ test('event updates send all edited goal and penalty fields, including cleared a
       period: 2, timeInPeriod: '10:30', strength: 'Power Play',
       infraction: 'Tripping', durationMinutes: 5, penaltyType: 'Major',
       suspensionBehavior: 'review', requiresRefereeNotes: true, reviewRequired: true,
+      goalPenaltyDisposition: null, relatedGoalClientEventId: null,
     });
     const [url, options] = requests.at(-1);
     assert.equal(url, 'https://test/api/games/game/events/original');
@@ -42,6 +43,7 @@ test('event updates send all edited goal and penalty fields, including cleared a
       period: 2, timeInPeriod: '10:30', strength: 'Power Play',
       infraction: 'Tripping', durationMinutes: 5, penaltyType: 'Major',
       suspensionBehavior: 'review', requiresRefereeNotes: true, reviewRequired: true,
+      goalPenaltyDisposition: null, relatedGoalClientEventId: null,
     });
   }
   c.fetch = async () => ({ ok: false, status: 404 });
@@ -54,7 +56,7 @@ function editor(eventType = 'Penalty', fail = false) {
     playerId: 'old-player', period: 1, timeInPeriod: '12:00', durationMinutes: 2,
   };
   const calls = [];
-  const c = load(['saveEventEdit'], {
+  const c = load(['saveEventEdit', 'findLinkedPenaltyPartner'], {
     eventEditModal: {
       event: original, teamId: 'home', playerId: 'new-player',
       period: 1, timeInPeriod: '12:00', penaltyType: 'Minor', infraction: 'Tripping',
@@ -63,6 +65,7 @@ function editor(eventType = 'Penalty', fail = false) {
     eventFeed: [original], session: { periodLength: '17', homeTeam: 'Home', awayTeam: 'Away' },
     homeTeamId: 'home', awayTeamId: 'away',
     getPeriodLengthMinutes: () => 17, formatSecondsToClock: () => '12:00',
+    getSessionPeriodDurationSeconds: () => 17 * 60,
     normalizePenaltyType: value => value,
     getPenaltyRule: () => ({ durationMinutes: 2 }), getPenaltyDurationMinutes: () => 2,
     findPlayerName: (_team, id) => id, shouldAffectManpower: () => true,
@@ -111,4 +114,169 @@ test('goalie edits use the existing complete goalie update rather than timing-on
   const event = { eventType: 'Goalie', gameId: 'game', localId: 'goalie', goalieNewName: 'New Goalie' };
   await c.updateEventInBackend(event);
   assert.equal(calls[0], event);
+});
+
+test('goal preview shows recorded time, scorer and both numbered assists without changing the event', () => {
+  const c = load(['buildEventPreview'], {});
+  const event = Object.freeze({
+    eventType: 'Goal', teamName: 'Home', period: 2, timeInPeriod: '08:42',
+    playerId: 'scorer', playerName: 'Recorded Scorer',
+    assist1Id: 'a1', assist1Name: 'First Assist',
+    assist2Id: 'a2', assist2Name: 'Second Assist', strength: 'Power Play',
+  });
+  const preview = c.buildEventPreview(event, [
+    { playerId: 'scorer', fullName: 'Roster Scorer', jerseyNumber: 12 },
+    { playerId: 'a1', jerseyNumber: 7 }, { playerId: 'a2', jerseyNumber: 18 },
+  ]);
+  assert.equal(preview.title, 'Home - Goal');
+  assert.equal(preview.time, 'Period 2 - 08:42');
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.details)), [
+    { label: 'Scored by', value: '#12 Recorded Scorer' },
+    { label: 'First assist', value: '#7 First Assist' },
+    { label: 'Second assist', value: '#18 Second Assist' },
+    { label: 'Strength', value: 'Power Play' },
+  ]);
+});
+
+test('goal preview handles unassisted overtime and missing roster entries without inventing numbers', () => {
+  const c = load(['buildEventPreview'], {});
+  const preview = c.buildEventPreview({
+    eventType: 'Goal', teamName: 'Away', period: 4, timeInPeriod: '01:09',
+    playerName: 'Recorded Player', assist1Name: ' ', strength: 'Even Strength',
+  }, []);
+  assert.equal(preview.time, 'Overtime - 01:09');
+  assert.equal(preview.details[0].value, 'Recorded Player');
+  assert.equal(preview.details[1].value, 'Unassisted');
+});
+
+test('penalty preview shows player, infraction, recorded duration and type; other events keep existing options', () => {
+  const c = load(['buildEventPreview'], {});
+  const preview = c.buildEventPreview({
+    eventType: 'Penalty', teamName: 'Away', period: 1, timeInPeriod: '06:15',
+    playerId: 'player', infraction: 'Tripping', durationMinutes: 2, penaltyType: 'Minor',
+  }, [{ playerId: 'player', fullName: 'Player Name', jerseyNumber: 0 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.details)), [
+    { label: 'Player', value: '#0 Player Name' },
+    { label: 'Infraction', value: 'Tripping' },
+    { label: 'Duration', value: '2 minutes' },
+    { label: 'Penalty type', value: 'Minor' },
+  ]);
+  for (const eventType of ['Goalie', 'Shot', 'Timeout']) {
+    assert.equal(c.buildEventPreview({ eventType }, []), null);
+  }
+});
+
+test('penalty preview includes the running event ordinal and goal washout status', () => {
+  const c = load(['buildEventPreview'], {
+    formatOrdinal: total => `${total}rd`,
+  });
+  const preview = c.buildEventPreview({
+    eventType: 'Penalty', teamName: 'Home', period: 2, timeInPeriod: '08:00',
+    playerId: 'player', playerName: 'Player Name', infraction: 'Tripping',
+    durationMinutes: 2, penaltyType: 'Minor', washedOutByGoal: true,
+  }, [], { penaltyTotal: 3 });
+  assert.deepEqual(JSON.parse(JSON.stringify(preview.details)), [
+    { label: 'Player', value: 'Player Name — 3rd penalty of the game' },
+    { label: 'Infraction', value: 'Tripping' },
+    { label: 'Duration', value: '2 minutes' },
+    { label: 'Penalty type', value: 'Minor' },
+    { label: 'Penalty clock', value: 'No time served - opposing goal at same stoppage' },
+  ]);
+});
+
+test('stoppage grace retains the stopped clock only during the matching period and window', () => {
+  const c = load(['selectEventTimeContext'], {});
+  const current = { period: 2, clockRemaining: '09:50', timeInPeriod: '07:10' };
+  const grace = {
+    period: 2, clockRemaining: '10:00', timeInPeriod: '07:00', expiresAtMs: 20000,
+  };
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(c.selectEventTimeContext(current, grace, 15000))),
+    { period: 2, clockRemaining: '10:00', timeInPeriod: '07:00' },
+  );
+  assert.equal(c.selectEventTimeContext(current, grace, 20000).clockRemaining, '09:50');
+  assert.equal(
+    c.selectEventTimeContext({ ...current, period: 3 }, grace, 15000).clockRemaining,
+    '09:50',
+  );
+});
+
+test('goal and penalty matching uses a five-second buffer for opposing unlinked minors', () => {
+  const c = load(
+    [
+      'parseClockToSeconds', 'normalizePenaltyType', 'isGoalWashoutEligiblePenalty',
+      'eventTimeDifferenceSeconds', 'findPotentialOpposingGoalForPenalty',
+      'findPotentialOpposingPenaltyForGoal',
+    ],
+    { GOAL_PENALTY_MATCH_BUFFER_SECONDS: 5 },
+  );
+  const events = [
+    { localId: 'goal', eventType: 'Goal', teamId: 'home', period: 1, timeInPeriod: '04:00' },
+  ];
+  assert.equal(c.findPotentialOpposingGoalForPenalty(events, 'away', 1, '04:05').localId, 'goal');
+  assert.equal(c.findPotentialOpposingGoalForPenalty(events, 'away', 1, '04:06'), undefined);
+  assert.equal(c.findPotentialOpposingGoalForPenalty(events, 'home', 1, '04:00'), undefined);
+
+  const penalties = [
+    { localId: 'major', eventType: 'Penalty', teamId: 'away', period: 1, timeInPeriod: '04:00', penaltyType: 'Major' },
+    { localId: 'linked', eventType: 'Penalty', teamId: 'away', period: 1, timeInPeriod: '04:00', penaltyType: 'Minor', linkedGroupId: 'pair' },
+    { localId: 'minor', eventType: 'Penalty', teamId: 'away', period: 1, timeInPeriod: '04:04', penaltyType: 'Minor' },
+  ];
+  assert.equal(c.findPotentialOpposingPenaltyForGoal(penalties, 'home', 1, '04:00').localId, 'minor');
+});
+
+test('confirming no time served persists the decision and removes only its active clock', async () => {
+  let penalties = [{
+    id: 'minor', teamId: 'away', period: 1, timeInPeriod: '04:00',
+    penaltyType: 'Minor', linkedGroupId: undefined,
+  }];
+  let events = [{
+    localId: 'minor', eventType: 'Penalty', teamId: 'away',
+    period: 1, timeInPeriod: '04:00',
+  }];
+  const c = load(
+    ['applyGoalPenaltyDecisionToExistingPenalty'],
+    {
+      updateEventInBackend: async event => { events = [event]; },
+      setActivePenalties: update => { penalties = update(penalties); },
+      setEventFeed: update => { events = update(events); },
+      setGoalModalError() {},
+      trace() {},
+    },
+  );
+  const saved = await c.applyGoalPenaltyDecisionToExistingPenalty(
+    events[0],
+    { localId: 'goal', eventType: 'Goal', teamId: 'home', period: 1, timeInPeriod: '04:03' },
+    true,
+  );
+  assert.equal(saved, true);
+  assert.equal(penalties.length, 0);
+  assert.equal(events[0].washedOutByGoal, true);
+  assert.equal(events[0].goalPenaltyDisposition, 'NoTimeServedDueToGoal');
+  assert.equal(events[0].relatedGoalClientEventId, 'goal');
+});
+
+test('goal and penalty buttons use grace timing and shots default off', () => {
+  const appSource = fs.readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
+  assert.match(appSource, /Shot:\s*false/);
+  assert.match(appSource, /Date\.now\(\) \+ 10000/);
+  assert.match(appSource, /handleGoalButtonPress[\s\S]*selectEventTimeContext/);
+  assert.match(appSource, /handlePenaltyButtonPress[\s\S]*selectEventTimeContext/);
+  assert.match(appSource, /Potential Goal\/Penalty Same Stoppage/);
+  assert.match(appSource, /Did the goal cancel the penalty time\?/);
+  assert.match(appSource, />No</);
+  assert.match(appSource, />Yes</);
+});
+
+test('opening and closing event options only changes the modal state', () => {
+  const calls = [];
+  const event = Object.freeze({ eventType: 'Goal', period: 2, timeInPeriod: '08:42' });
+  const c = load(['openEventActions', 'closeEventActions'], {
+    setEventActionModal: value => calls.push(value),
+  });
+  c.openEventActions(event);
+  assert.equal(calls[0].event, event);
+  assert.equal(calls[0].visible, true);
+  c.closeEventActions();
+  assert.equal(calls[1], null);
 });

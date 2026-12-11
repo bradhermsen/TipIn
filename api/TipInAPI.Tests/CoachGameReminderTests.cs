@@ -19,8 +19,28 @@ namespace TipInAPI.Tests
         [InlineData("Postponed", 2, false, false)]
         public void NeedsLineup_ReportsUnsignedUnfinishedGames_WithoutUtcDateCutoff(string status, int days, bool locked, bool expected)
         {
-            var game = new CoachGameItem { Status = status, GameDateTime = DateTime.UtcNow.Date.AddDays(days), Locked = locked };
+            var game = new CoachGameItem
+            {
+                Status = status,
+                GameDateTime = DateTime.UtcNow.Date.AddDays(days),
+                IsTipInManaged = true,
+                Locked = locked
+            };
             Assert.Equal(expected, game.NeedsLineup);
+        }
+
+        [Fact]
+        public void NeedsLineup_RejectsUnmanagedGames()
+        {
+            var game = new CoachGameItem
+            {
+                Status = "Scheduled",
+                GameDateTime = DateTime.UtcNow.Date,
+                IsTipInManaged = false,
+                Locked = false
+            };
+
+            Assert.False(game.NeedsLineup);
         }
     }
 }

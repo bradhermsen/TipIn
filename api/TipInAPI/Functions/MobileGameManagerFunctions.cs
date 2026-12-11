@@ -472,6 +472,8 @@ namespace TipInAPI.Functions
                     gp.DurationMinutes,
                     gp.Infraction,
                     JSON_VALUE(ge.Details, '$.PenaltyType') AS PenaltyType,
+                    JSON_VALUE(ge.Details, '$.GoalPenaltyDisposition') AS GoalPenaltyDisposition,
+                    JSON_VALUE(ge.Details, '$.RelatedGoalClientEventId') AS RelatedGoalClientEventId,
                     gp.Notes,
                     t.Name AS TeamName,
                     p.FullName AS PlayerName
@@ -558,6 +560,8 @@ namespace TipInAPI.Functions
                     penalty.DurationMinutes,
                     PenaltyType = string.IsNullOrWhiteSpace(penalty.PenaltyType) ? "Minor" : penalty.PenaltyType,
                     DurationLabel = ToPenaltyDurationDisplayLabel(penalty.PenaltyType, penalty.Infraction, penalty.DurationMinutes),
+                    penalty.GoalPenaltyDisposition,
+                    penalty.RelatedGoalClientEventId,
                     penalty.Notes
                 })
                 .ToArray();
@@ -1238,7 +1242,8 @@ namespace TipInAPI.Functions
             Guid gameId)
         {
             var payload = await req.ReadFromJsonAsync<MobileCreatePenaltyRequest>();
-            if (payload == null || payload.TeamId == Guid.Empty || payload.PlayerId == Guid.Empty || payload.Period <= 0 || string.IsNullOrWhiteSpace(payload.TimeInPeriod))
+            if (payload == null || payload.TeamId == Guid.Empty || payload.PlayerId == Guid.Empty || payload.Period <= 0 || string.IsNullOrWhiteSpace(payload.TimeInPeriod)
+                || (payload.GoalPenaltyDisposition != null && NormalizeGoalPenaltyDisposition(payload.GoalPenaltyDisposition) == null))
             {
                 var bad = req.CreateResponse(HttpStatusCode.BadRequest);
                 await bad.WriteAsJsonAsync(new { error = "Invalid penalty payload." });
@@ -1255,6 +1260,8 @@ namespace TipInAPI.Functions
                 SuspensionBehavior = string.IsNullOrWhiteSpace(payload.SuspensionBehavior) ? null : payload.SuspensionBehavior,
                 RequiresRefereeNotes = payload.RequiresRefereeNotes,
                 ReviewRequired = payload.ReviewRequired,
+                GoalPenaltyDisposition = NormalizeGoalPenaltyDisposition(payload.GoalPenaltyDisposition),
+                RelatedGoalClientEventId = string.IsNullOrWhiteSpace(payload.RelatedGoalClientEventId) ? null : payload.RelatedGoalClientEventId,
                 ClientEventId = string.IsNullOrWhiteSpace(payload.ClientEventId) ? null : payload.ClientEventId,
                 Source = "mobile"
             });
@@ -1577,7 +1584,8 @@ namespace TipInAPI.Functions
                 || !System.Text.RegularExpressions.Regex.IsMatch(payload.TimeInPeriod.Trim(), @"^\d{1,2}:[0-5]\d$")
                 || (payload.EventType != "Goal" && payload.EventType != "Penalty" && payload.EventType != "Shot")
                 || (payload.EventType != "Shot" && (!payload.PlayerId.HasValue || payload.PlayerId == Guid.Empty))
-                || (payload.EventType == "Penalty" && (payload.DurationMinutes < 0 || string.IsNullOrWhiteSpace(payload.Infraction))))
+                || (payload.EventType == "Penalty" && (payload.DurationMinutes < 0 || string.IsNullOrWhiteSpace(payload.Infraction)
+                    || (payload.GoalPenaltyDisposition != null && NormalizeGoalPenaltyDisposition(payload.GoalPenaltyDisposition) == null))))
             {
                 var bad = req.CreateResponse(HttpStatusCode.BadRequest);
                 await bad.WriteAsJsonAsync(new { error = "Invalid event update payload." }, HttpStatusCode.BadRequest);
@@ -1606,7 +1614,9 @@ namespace TipInAPI.Functions
                 Strength = NormalizeGoalStrength(payload.Strength), GoalStrength = payload.Strength,
                 payload.Period, TimeInPeriod = payload.TimeInPeriod.Trim(),
                 payload.Infraction, payload.DurationMinutes, payload.PenaltyType,
-                payload.SuspensionBehavior, payload.RequiresRefereeNotes, payload.ReviewRequired
+                payload.SuspensionBehavior, payload.RequiresRefereeNotes, payload.ReviewRequired,
+                GoalPenaltyDisposition = NormalizeGoalPenaltyDisposition(payload.GoalPenaltyDisposition),
+                payload.RelatedGoalClientEventId
             };
             using var transaction = conn.BeginTransaction();
             var updated = await conn.ExecuteAsync(@"
@@ -1647,9 +1657,10 @@ namespace TipInAPI.Functions
                     parameters, transaction);
                 await conn.ExecuteAsync(@"
                     UPDATE dbo.GameEvents
-                    SET Details = JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(COALESCE(Details, '{}'),
+                    SET Details = JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(COALESCE(Details, '{}'),
                         '$.PenaltyType', @PenaltyType), '$.SuspensionBehavior', @SuspensionBehavior),
-                        '$.RequiresRefereeNotes', @RequiresRefereeNotes), '$.ReviewRequired', @ReviewRequired)
+                        '$.RequiresRefereeNotes', @RequiresRefereeNotes), '$.ReviewRequired', @ReviewRequired),
+                        '$.GoalPenaltyDisposition', @GoalPenaltyDisposition), '$.RelatedGoalClientEventId', @RelatedGoalClientEventId)
                     WHERE GameId = @GameId AND Id = @EventId;", parameters, transaction);
             }
             if (detailUpdated == 0)
@@ -1735,6 +1746,7 @@ namespace TipInAPI.Functions
                 SET
                     Status = 'Final',
                     Notes = CASE
+                        WHEN Status = 'Final' THEN Notes
                         WHEN @Notes IS NULL OR LTRIM(RTRIM(@Notes)) = '' THEN Notes
                         WHEN Notes IS NULL OR LTRIM(RTRIM(Notes)) = '' THEN @Notes
                         ELSE CONCAT(Notes, CHAR(10), @Notes)
@@ -1896,38 +1908,117 @@ namespace TipInAPI.Functions
 
             if (requestedRecipients.Count > 0)
             {
-                try
-                {
-                    var summary = await _gameSummaryReportService.BuildReportAsync(gameId);
-                    var attachments = new List<EmailAttachment>();
-                    var bodyText = summary != null
-                        ? _gameSummaryReportService.BuildEmailBody(summary)
-                        : (payload?.Notes ?? "Game finalized.");
+                var deliveryId = payload?.CompletionRequestId ?? Guid.NewGuid();
+                var recipientsJson = JsonSerializer.Serialize(requestedRecipients);
+                var subject = string.IsNullOrWhiteSpace(payload?.EmailDispatch?.Subject)
+                    ? "TipIn Scoring Game Finalized"
+                    : payload.EmailDispatch.Subject;
+                var shouldAttemptDelivery = await conn.ExecuteScalarAsync<bool>(@"
+                    DECLARE @ShouldAttemptDelivery BIT = 1;
 
-                    if (summary != null)
+                    IF OBJECT_ID('dbo.GameScoresheetDeliveries', 'U') IS NOT NULL
+                    BEGIN
+                        SET @ShouldAttemptDelivery = 0;
+                        BEGIN TRANSACTION;
+
+                        IF NOT EXISTS (
+                            SELECT 1
+                            FROM dbo.GameScoresheetDeliveries WITH (UPDLOCK, HOLDLOCK)
+                            WHERE DeliveryId = @DeliveryId
+                        )
+                        BEGIN
+                            INSERT INTO dbo.GameScoresheetDeliveries
+                                (DeliveryId, GameId, CorrectionId, DeliveryType, RecipientsJson, Subject,
+                                 Status, ErrorMessage, RequestedAtUtc, SentAtUtc)
+                            VALUES
+                                (@DeliveryId, @GameId, NULL, 'Initial', @RecipientsJson, @Subject,
+                                 'Pending', NULL, SYSUTCDATETIME(), NULL);
+                            SET @ShouldAttemptDelivery = 1;
+                        END;
+
+                        COMMIT TRANSACTION;
+                    END;
+
+                    SELECT @ShouldAttemptDelivery;",
+                    new
                     {
-                        attachments.Add(new EmailAttachment
+                        DeliveryId = deliveryId,
+                        GameId = gameId,
+                        RecipientsJson = recipientsJson,
+                        Subject = subject
+                    });
+
+                if (shouldAttemptDelivery)
+                {
+                    try
+                    {
+                        var summary = await _gameSummaryReportService.BuildReportAsync(gameId);
+                        var attachments = new List<EmailAttachment>();
+                        var bodyText = summary != null
+                            ? _gameSummaryReportService.BuildEmailBody(summary)
+                            : (payload?.Notes ?? "Game finalized.");
+
+                        if (summary != null)
                         {
-                            FileName = $"TipIn-GameSummary-{summary.GameDateTime:yyyyMMdd-HHmm}-{summary.GameId}.pdf",
-                            ContentType = "application/pdf",
-                            Content = _gameSummaryReportService.BuildPdf(summary)
+                            attachments.Add(new EmailAttachment
+                            {
+                                FileName = $"TipIn-GameSummary-{summary.GameDateTime:yyyyMMdd-HHmm}-{summary.GameId}.pdf",
+                                ContentType = "application/pdf",
+                                Content = _gameSummaryReportService.BuildPdf(summary)
+                            });
+                        }
+
+                        await _emailService.SendAsync(new EmailSendRequest
+                        {
+                            To = requestedRecipients,
+                            Subject = subject,
+                            BodyText = bodyText,
+                            Attachments = attachments
                         });
+                        emailSent = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        emailError = ex.Message;
                     }
 
-                    await _emailService.SendAsync(new EmailSendRequest
-                    {
-                        To = requestedRecipients,
-                        Subject = string.IsNullOrWhiteSpace(payload?.EmailDispatch?.Subject)
-                            ? "TipIn Scoring Game Finalized"
-                            : payload.EmailDispatch.Subject,
-                        BodyText = bodyText,
-                        Attachments = attachments
-                    });
-                    emailSent = true;
+                    await conn.ExecuteAsync(@"
+                        IF OBJECT_ID('dbo.GameScoresheetDeliveries', 'U') IS NOT NULL
+                        BEGIN
+                            UPDATE dbo.GameScoresheetDeliveries
+                            SET Status = @Status,
+                                ErrorMessage = @ErrorMessage,
+                                SentAtUtc = CASE WHEN @Status = 'Sent' THEN SYSUTCDATETIME() ELSE NULL END
+                            WHERE DeliveryId = @DeliveryId;
+                        END;",
+                        new
+                        {
+                            DeliveryId = deliveryId,
+                            Status = emailSent ? "Sent" : "Failed",
+                            ErrorMessage = string.IsNullOrWhiteSpace(emailError)
+                                ? null
+                                : emailError.Substring(0, Math.Min(emailError.Length, 2000))
+                        });
                 }
-                catch (Exception ex)
+                else
                 {
-                    emailError = ex.Message;
+                    var existingDelivery = await conn.QueryFirstOrDefaultAsync<MobileDeliveryStatus>(@"
+                        SELECT Status, ErrorMessage
+                        FROM dbo.GameScoresheetDeliveries
+                        WHERE DeliveryId = @DeliveryId
+                          AND GameId = @GameId;",
+                        new
+                        {
+                            DeliveryId = deliveryId,
+                            GameId = gameId
+                        });
+
+                    emailSent = string.Equals(existingDelivery?.Status, "Sent", StringComparison.OrdinalIgnoreCase);
+                    emailError = existingDelivery?.ErrorMessage;
+                    if (!emailSent && string.Equals(existingDelivery?.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                    {
+                        emailError = "Scoresheet delivery status is uncertain. Review the delivery record before retrying.";
+                    }
                 }
             }
 
@@ -2052,6 +2143,16 @@ namespace TipInAPI.Functions
             };
         }
 
+        private static string? NormalizeGoalPenaltyDisposition(string? disposition)
+        {
+            return disposition?.Trim() switch
+            {
+                "NoTimeServedDueToGoal" => "NoTimeServedDueToGoal",
+                "ServedNormally" => "ServedNormally",
+                _ => null
+            };
+        }
+
         private static string ToGoalStrengthDisplayLabel(string? strengthCode)
         {
             var code = (strengthCode ?? string.Empty).Trim().ToUpperInvariant();
@@ -2165,6 +2266,8 @@ namespace TipInAPI.Functions
             public int DurationMinutes { get; set; }
             public string Infraction { get; set; } = string.Empty;
             public string? PenaltyType { get; set; }
+            public string? GoalPenaltyDisposition { get; set; }
+            public string? RelatedGoalClientEventId { get; set; }
             public string TeamName { get; set; } = string.Empty;
             public string PlayerName { get; set; } = string.Empty;
             public string? Notes { get; set; }
@@ -2257,6 +2360,8 @@ namespace TipInAPI.Functions
             public string? SuspensionBehavior { get; set; }
             public bool RequiresRefereeNotes { get; set; }
             public bool ReviewRequired { get; set; }
+            public string? GoalPenaltyDisposition { get; set; }
+            public string? RelatedGoalClientEventId { get; set; }
             public int Period { get; set; }
             public string TimeInPeriod { get; set; } = string.Empty;
             public string? ClientEventId { get; set; }
@@ -2308,15 +2413,24 @@ namespace TipInAPI.Functions
             public string? SuspensionBehavior { get; init; }
             public bool RequiresRefereeNotes { get; init; }
             public bool ReviewRequired { get; init; }
+            public string? GoalPenaltyDisposition { get; init; }
+            public string? RelatedGoalClientEventId { get; init; }
         }
 
         private class MobileCompleteGameRequest
         {
+            public Guid? CompletionRequestId { get; set; }
             public string? Notes { get; set; }
             public List<MobileSuspensionNoteRequest>? SuspensionNotes { get; set; }
             public MobileShotSummaryRequest? ShotSummary { get; set; }
             public List<MobileGoalieSummaryRequest>? GoalieSummaries { get; set; }
             public MobileEmailDispatchRequest? EmailDispatch { get; set; }
+        }
+
+        private class MobileDeliveryStatus
+        {
+            public string Status { get; set; } = string.Empty;
+            public string? ErrorMessage { get; set; }
         }
 
         private class MobileSuspensionNoteRequest
