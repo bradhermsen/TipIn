@@ -511,8 +511,8 @@
 }
 
 .stat-correction-modal {
-  width: min(96vw, 760px);
-  max-width: 760px;
+  width: min(96vw, 1100px);
+  max-width: 1100px;
   max-height: 94vh;
 }
 
@@ -550,14 +550,14 @@
 }
 
 .stat-section-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
 }
 
 .stat-section-heading .nf-btn {
-  justify-self: start;
+  flex: 0 0 auto;
 }
 
 .stat-table-wrap {
@@ -586,7 +586,7 @@
 
 .stat-edit-table tr {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--nf-border-light);
@@ -624,10 +624,12 @@
 }
 
 .stat-edit-table .stat-row-actions {
+  grid-column: 1 / -1;
   justify-items: end;
 }
 
 .stat-edit-table .stat-empty-row {
+  grid-template-columns: minmax(0, 1fr);
   color: var(--nf-text-muted);
 }
 
@@ -644,7 +646,7 @@
 
 .stat-shot-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 10px;
 }
 
@@ -706,6 +708,17 @@
 
 .stat-correction-footer .nf-btn {
   width: 100%;
+}
+
+@media (max-width: 600px) {
+  .stat-section-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .stat-section-heading .nf-btn {
+    width: 100%;
+  }
 }
 
 .schedules-empty {
