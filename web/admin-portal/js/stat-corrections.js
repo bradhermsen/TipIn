@@ -66,13 +66,13 @@
   function renderGoal(goal, index) {
     return `
       <tr data-goal-index="${index}">
-        <td><select class="nf-input stat-team" data-field="teamId">${teamOptions(goal.teamId)}</select></td>
-        <td><select class="nf-input stat-player" data-field="scorerId">${playerOptions(goal.teamId, goal.scorerId)}</select></td>
-        <td><select class="nf-input stat-player" data-field="assist1Id">${playerOptions(goal.teamId, goal.assist1Id, true)}</select></td>
-        <td><select class="nf-input stat-player" data-field="assist2Id">${playerOptions(goal.teamId, goal.assist2Id, true)}</select></td>
-        <td><input class="nf-input stat-period" data-field="period" type="number" min="1" max="4" value="${goal.period}" /></td>
-        <td><input class="nf-input stat-time" data-field="timeInPeriod" type="text" value="${escapeHtml(goal.timeInPeriod)}" placeholder="12:34" /></td>
-        <td>
+        <td data-label="Team"><select class="nf-input stat-team" data-field="teamId">${teamOptions(goal.teamId)}</select></td>
+        <td data-label="Scorer"><select class="nf-input stat-player" data-field="scorerId">${playerOptions(goal.teamId, goal.scorerId)}</select></td>
+        <td data-label="Assist 1"><select class="nf-input stat-player" data-field="assist1Id">${playerOptions(goal.teamId, goal.assist1Id, true)}</select></td>
+        <td data-label="Assist 2"><select class="nf-input stat-player" data-field="assist2Id">${playerOptions(goal.teamId, goal.assist2Id, true)}</select></td>
+        <td data-label="Period"><input class="nf-input stat-period" data-field="period" type="number" min="1" max="4" value="${goal.period}" /></td>
+        <td data-label="Time"><input class="nf-input stat-time" data-field="timeInPeriod" type="text" value="${escapeHtml(goal.timeInPeriod)}" placeholder="12:34" /></td>
+        <td data-label="Strength">
           <select class="nf-input" data-field="strength">
             <option value="EV"${selected(goal.strength, "EV")}>Even</option>
             <option value="PP"${selected(goal.strength, "PP")}>Power Play</option>
@@ -81,52 +81,52 @@
             <option value="PS"${selected(goal.strength, "PS")}>Penalty Shot</option>
           </select>
         </td>
-        <td><button type="button" class="nf-btn-icon delete stat-remove-goal" data-index="${index}" title="Remove goal"><i class="fa fa-trash"></i></button></td>
+        <td class="stat-row-actions"><button type="button" class="nf-btn-icon delete stat-remove-goal" data-index="${index}" title="Remove goal"><i class="fa fa-trash"></i></button></td>
       </tr>`;
   }
 
   function renderPenalty(penalty, index) {
     return `
       <tr data-penalty-index="${index}">
-        <td><select class="nf-input stat-team" data-field="teamId">${teamOptions(penalty.teamId)}</select></td>
-        <td><select class="nf-input stat-player" data-field="playerId">${playerOptions(penalty.teamId, penalty.playerId)}</select></td>
-        <td><input class="nf-input" data-field="infraction" value="${escapeHtml(penalty.infraction)}" /></td>
-        <td>
+        <td data-label="Team"><select class="nf-input stat-team" data-field="teamId">${teamOptions(penalty.teamId)}</select></td>
+        <td data-label="Player"><select class="nf-input stat-player" data-field="playerId">${playerOptions(penalty.teamId, penalty.playerId)}</select></td>
+        <td data-label="Infraction"><input class="nf-input" data-field="infraction" value="${escapeHtml(penalty.infraction)}" /></td>
+        <td data-label="Type">
           <select class="nf-input" data-field="penaltyType">
             ${["Minor", "Bench Minor", "Double Minor", "Major", "Misconduct", "Game Misconduct", "Match", "DQ", "Penalty Shot"]
               .map((type) => `<option value="${type}"${selected(penalty.penaltyType, type)}>${type}</option>`)
               .join("")}
           </select>
         </td>
-        <td><input class="nf-input stat-duration" data-field="durationMinutes" type="number" min="0" max="60" value="${penalty.durationMinutes}" /></td>
-        <td><input class="nf-input stat-period" data-field="period" type="number" min="1" max="4" value="${penalty.period}" /></td>
-        <td><input class="nf-input stat-time" data-field="timeInPeriod" type="text" value="${escapeHtml(penalty.timeInPeriod)}" placeholder="12:34" /></td>
-        <td>
+        <td data-label="Minutes"><input class="nf-input stat-duration" data-field="durationMinutes" type="number" min="0" max="60" value="${penalty.durationMinutes}" /></td>
+        <td data-label="Period"><input class="nf-input stat-period" data-field="period" type="number" min="1" max="4" value="${penalty.period}" /></td>
+        <td data-label="Time"><input class="nf-input stat-time" data-field="timeInPeriod" type="text" value="${escapeHtml(penalty.timeInPeriod)}" placeholder="12:34" /></td>
+        <td data-label="Goal relationship">
           <select class="nf-input" data-field="goalPenaltyDisposition">
             <option value="">Not related to goal</option>
             <option value="NoTimeServedDueToGoal"${selected(penalty.goalPenaltyDisposition, "NoTimeServedDueToGoal")}>Goal canceled time</option>
             <option value="ServedNormally"${selected(penalty.goalPenaltyDisposition, "ServedNormally")}>Served normally</option>
           </select>
         </td>
-        <td><input class="nf-input" data-field="notes" value="${escapeHtml(penalty.notes || "")}" /></td>
-        <td><button type="button" class="nf-btn-icon delete stat-remove-penalty" data-index="${index}" title="Remove penalty"><i class="fa fa-trash"></i></button></td>
+        <td data-label="Notes"><input class="nf-input" data-field="notes" value="${escapeHtml(penalty.notes || "")}" /></td>
+        <td class="stat-row-actions"><button type="button" class="nf-btn-icon delete stat-remove-penalty" data-index="${index}" title="Remove penalty"><i class="fa fa-trash"></i></button></td>
       </tr>`;
   }
 
   function renderGoalie(goalie, index) {
     return `
       <tr data-goalie-index="${index}">
-        <td><select class="nf-input stat-team" data-field="teamId">${teamOptions(goalie.teamId)}</select></td>
-        <td><input class="nf-input" data-field="goalieName" value="${escapeHtml(goalie.goalieName)}" /></td>
+        <td data-label="Team"><select class="nf-input stat-team" data-field="teamId">${teamOptions(goalie.teamId)}</select></td>
+        <td data-label="Goalie"><input class="nf-input" data-field="goalieName" value="${escapeHtml(goalie.goalieName)}" /></td>
         ${["p1", "p2", "p3", "ot"]
           .map(
             (period) =>
-              `<td><input class="nf-input stat-shot" data-shot-field="${period}" type="number" min="0" max="200" value="${goalie.shotsAgainstByPeriod?.[period] ?? 0}" /></td>`,
+              `<td data-label="${period === "ot" ? "OT" : period.toUpperCase()} shots against"><input class="nf-input stat-shot" data-shot-field="${period}" type="number" min="0" max="200" value="${goalie.shotsAgainstByPeriod?.[period] ?? 0}" /></td>`,
           )
           .join("")}
-        <td><input class="nf-input stat-shot" data-field="goalsAgainstEstimate" type="number" min="0" step="1" value="${goalie.goalsAgainstEstimate || 0}" /></td>
-        <td><input class="nf-input stat-goalie-time" data-field="timeInNetSeconds" type="number" min="0" value="${goalie.timeInNetSeconds || 0}" /></td>
-        <td><button type="button" class="nf-btn-icon delete stat-remove-goalie" data-index="${index}" title="Remove goalie"><i class="fa fa-trash"></i></button></td>
+        <td data-label="Goals against"><input class="nf-input stat-shot" data-field="goalsAgainstEstimate" type="number" min="0" step="1" value="${goalie.goalsAgainstEstimate || 0}" /></td>
+        <td data-label="Time in net (seconds)"><input class="nf-input stat-goalie-time" data-field="timeInNetSeconds" type="number" min="0" value="${goalie.timeInNetSeconds || 0}" /></td>
+        <td class="stat-row-actions"><button type="button" class="nf-btn-icon delete stat-remove-goalie" data-index="${index}" title="Remove goalie"><i class="fa fa-trash"></i></button></td>
       </tr>`;
   }
 
@@ -182,7 +182,7 @@
         <div class="stat-section-heading"><h3>Goals</h3><button type="button" class="nf-btn nf-btn-secondary" id="statAddGoal">Add Goal</button></div>
         <div class="stat-table-wrap">
           <table class="stat-edit-table"><thead><tr><th>Team</th><th>Scorer</th><th>Assist 1</th><th>Assist 2</th><th>Period</th><th>Time</th><th>Strength</th><th></th></tr></thead>
-          <tbody>${draft.goals.map(renderGoal).join("") || '<tr><td colspan="8">No goals recorded.</td></tr>'}</tbody></table>
+          <tbody>${draft.goals.map(renderGoal).join("") || '<tr class="stat-empty-row"><td colspan="8">No goals recorded.</td></tr>'}</tbody></table>
         </div>
       </section>
 
@@ -190,7 +190,7 @@
         <div class="stat-section-heading"><h3>Penalties</h3><button type="button" class="nf-btn nf-btn-secondary" id="statAddPenalty">Add Penalty</button></div>
         <div class="stat-table-wrap">
           <table class="stat-edit-table stat-penalty-table"><thead><tr><th>Team</th><th>Player</th><th>Infraction</th><th>Type</th><th>Min.</th><th>Period</th><th>Time</th><th>Goal relationship</th><th>Notes</th><th></th></tr></thead>
-          <tbody>${draft.penalties.map(renderPenalty).join("") || '<tr><td colspan="10">No penalties recorded.</td></tr>'}</tbody></table>
+          <tbody>${draft.penalties.map(renderPenalty).join("") || '<tr class="stat-empty-row"><td colspan="10">No penalties recorded.</td></tr>'}</tbody></table>
         </div>
       </section>
 
@@ -207,7 +207,7 @@
         <p class="stat-help">Time in net is entered in seconds. Saves and save percentage are recalculated from shots against and goals against.</p>
         <div class="stat-table-wrap">
           <table class="stat-edit-table"><thead><tr><th>Team</th><th>Goalie</th><th>P1 SA</th><th>P2 SA</th><th>P3 SA</th><th>OT SA</th><th>GA</th><th>Time (sec)</th><th></th></tr></thead>
-          <tbody>${draft.goalies.map(renderGoalie).join("") || '<tr><td colspan="9">No goalie statistics recorded.</td></tr>'}</tbody></table>
+          <tbody>${draft.goalies.map(renderGoalie).join("") || '<tr class="stat-empty-row"><td colspan="9">No goalie statistics recorded.</td></tr>'}</tbody></table>
         </div>
       </section>
 
