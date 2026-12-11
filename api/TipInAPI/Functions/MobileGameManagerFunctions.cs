@@ -1746,6 +1746,7 @@ namespace TipInAPI.Functions
                 SET
                     Status = 'Final',
                     Notes = CASE
+                        WHEN Status = 'Final' THEN Notes
                         WHEN @Notes IS NULL OR LTRIM(RTRIM(@Notes)) = '' THEN Notes
                         WHEN Notes IS NULL OR LTRIM(RTRIM(Notes)) = '' THEN @Notes
                         ELSE CONCAT(Notes, CHAR(10), @Notes)
@@ -1907,63 +1908,118 @@ namespace TipInAPI.Functions
 
             if (requestedRecipients.Count > 0)
             {
-                try
-                {
-                    var summary = await _gameSummaryReportService.BuildReportAsync(gameId);
-                    var attachments = new List<EmailAttachment>();
-                    var bodyText = summary != null
-                        ? _gameSummaryReportService.BuildEmailBody(summary)
-                        : (payload?.Notes ?? "Game finalized.");
+                var deliveryId = payload?.CompletionRequestId ?? Guid.NewGuid();
+                var recipientsJson = JsonSerializer.Serialize(requestedRecipients);
+                var subject = string.IsNullOrWhiteSpace(payload?.EmailDispatch?.Subject)
+                    ? "TipIn Scoring Game Finalized"
+                    : payload.EmailDispatch.Subject;
+                var shouldAttemptDelivery = await conn.ExecuteScalarAsync<bool>(@"
+                    DECLARE @ShouldAttemptDelivery BIT = 1;
 
-                    if (summary != null)
-                    {
-                        attachments.Add(new EmailAttachment
-                        {
-                            FileName = $"TipIn-GameSummary-{summary.GameDateTime:yyyyMMdd-HHmm}-{summary.GameId}.pdf",
-                            ContentType = "application/pdf",
-                            Content = _gameSummaryReportService.BuildPdf(summary)
-                        });
-                    }
-
-                    await _emailService.SendAsync(new EmailSendRequest
-                    {
-                        To = requestedRecipients,
-                        Subject = string.IsNullOrWhiteSpace(payload?.EmailDispatch?.Subject)
-                            ? "TipIn Scoring Game Finalized"
-                            : payload.EmailDispatch.Subject,
-                        BodyText = bodyText,
-                        Attachments = attachments
-                    });
-                    emailSent = true;
-                }
-                catch (Exception ex)
-                {
-                    emailError = ex.Message;
-                }
-
-                await conn.ExecuteAsync(@"
                     IF OBJECT_ID('dbo.GameScoresheetDeliveries', 'U') IS NOT NULL
                     BEGIN
-                        INSERT INTO dbo.GameScoresheetDeliveries
-                            (DeliveryId, GameId, CorrectionId, DeliveryType, RecipientsJson, Subject,
-                             Status, ErrorMessage, RequestedAtUtc, SentAtUtc)
-                        VALUES
-                            (NEWID(), @GameId, NULL, 'Initial', @RecipientsJson, @Subject,
-                             @Status, @ErrorMessage, SYSUTCDATETIME(),
-                             CASE WHEN @Status = 'Sent' THEN SYSUTCDATETIME() ELSE NULL END);
-                    END;",
+                        SET @ShouldAttemptDelivery = 0;
+                        BEGIN TRANSACTION;
+
+                        IF NOT EXISTS (
+                            SELECT 1
+                            FROM dbo.GameScoresheetDeliveries WITH (UPDLOCK, HOLDLOCK)
+                            WHERE DeliveryId = @DeliveryId
+                        )
+                        BEGIN
+                            INSERT INTO dbo.GameScoresheetDeliveries
+                                (DeliveryId, GameId, CorrectionId, DeliveryType, RecipientsJson, Subject,
+                                 Status, ErrorMessage, RequestedAtUtc, SentAtUtc)
+                            VALUES
+                                (@DeliveryId, @GameId, NULL, 'Initial', @RecipientsJson, @Subject,
+                                 'Pending', NULL, SYSUTCDATETIME(), NULL);
+                            SET @ShouldAttemptDelivery = 1;
+                        END;
+
+                        COMMIT TRANSACTION;
+                    END;
+
+                    SELECT @ShouldAttemptDelivery;",
                     new
                     {
+                        DeliveryId = deliveryId,
                         GameId = gameId,
-                        RecipientsJson = JsonSerializer.Serialize(requestedRecipients),
-                        Subject = string.IsNullOrWhiteSpace(payload?.EmailDispatch?.Subject)
-                            ? "TipIn Scoring Game Finalized"
-                            : payload.EmailDispatch.Subject,
-                        Status = emailSent ? "Sent" : "Failed",
-                        ErrorMessage = string.IsNullOrWhiteSpace(emailError)
-                            ? null
-                            : emailError.Substring(0, Math.Min(emailError.Length, 2000))
+                        RecipientsJson = recipientsJson,
+                        Subject = subject
                     });
+
+                if (shouldAttemptDelivery)
+                {
+                    try
+                    {
+                        var summary = await _gameSummaryReportService.BuildReportAsync(gameId);
+                        var attachments = new List<EmailAttachment>();
+                        var bodyText = summary != null
+                            ? _gameSummaryReportService.BuildEmailBody(summary)
+                            : (payload?.Notes ?? "Game finalized.");
+
+                        if (summary != null)
+                        {
+                            attachments.Add(new EmailAttachment
+                            {
+                                FileName = $"TipIn-GameSummary-{summary.GameDateTime:yyyyMMdd-HHmm}-{summary.GameId}.pdf",
+                                ContentType = "application/pdf",
+                                Content = _gameSummaryReportService.BuildPdf(summary)
+                            });
+                        }
+
+                        await _emailService.SendAsync(new EmailSendRequest
+                        {
+                            To = requestedRecipients,
+                            Subject = subject,
+                            BodyText = bodyText,
+                            Attachments = attachments
+                        });
+                        emailSent = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        emailError = ex.Message;
+                    }
+
+                    await conn.ExecuteAsync(@"
+                        IF OBJECT_ID('dbo.GameScoresheetDeliveries', 'U') IS NOT NULL
+                        BEGIN
+                            UPDATE dbo.GameScoresheetDeliveries
+                            SET Status = @Status,
+                                ErrorMessage = @ErrorMessage,
+                                SentAtUtc = CASE WHEN @Status = 'Sent' THEN SYSUTCDATETIME() ELSE NULL END
+                            WHERE DeliveryId = @DeliveryId;
+                        END;",
+                        new
+                        {
+                            DeliveryId = deliveryId,
+                            Status = emailSent ? "Sent" : "Failed",
+                            ErrorMessage = string.IsNullOrWhiteSpace(emailError)
+                                ? null
+                                : emailError.Substring(0, Math.Min(emailError.Length, 2000))
+                        });
+                }
+                else
+                {
+                    var existingDelivery = await conn.QueryFirstOrDefaultAsync<MobileDeliveryStatus>(@"
+                        SELECT Status, ErrorMessage
+                        FROM dbo.GameScoresheetDeliveries
+                        WHERE DeliveryId = @DeliveryId
+                          AND GameId = @GameId;",
+                        new
+                        {
+                            DeliveryId = deliveryId,
+                            GameId = gameId
+                        });
+
+                    emailSent = string.Equals(existingDelivery?.Status, "Sent", StringComparison.OrdinalIgnoreCase);
+                    emailError = existingDelivery?.ErrorMessage;
+                    if (!emailSent && string.Equals(existingDelivery?.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                    {
+                        emailError = "Scoresheet delivery status is uncertain. Review the delivery record before retrying.";
+                    }
+                }
             }
 
             var response = req.CreateResponse(HttpStatusCode.OK);
@@ -2363,11 +2419,18 @@ namespace TipInAPI.Functions
 
         private class MobileCompleteGameRequest
         {
+            public Guid? CompletionRequestId { get; set; }
             public string? Notes { get; set; }
             public List<MobileSuspensionNoteRequest>? SuspensionNotes { get; set; }
             public MobileShotSummaryRequest? ShotSummary { get; set; }
             public List<MobileGoalieSummaryRequest>? GoalieSummaries { get; set; }
             public MobileEmailDispatchRequest? EmailDispatch { get; set; }
+        }
+
+        private class MobileDeliveryStatus
+        {
+            public string Status { get; set; } = string.Empty;
+            public string? ErrorMessage { get; set; }
         }
 
         private class MobileSuspensionNoteRequest

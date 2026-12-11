@@ -166,7 +166,7 @@ Static vanilla-JS mobile site: sign in (optional "keep me signed in"), forgot/re
 7. Additional regression coverage: `CoachEmailAutomationSettingsTests`, `CoachGameManagerAccessTests`, and `CoachHttpResponseTests` verify persistence/rollback, head-coach code eligibility, SuperAdmin-only settings and no-store responses. Run `node --test web/admin-portal/tests/email-automation.test.cjs` for Admin toggle loading, saving, permissions and explicit failure states.
 
 ## Release checklist
-1. Run on TipInProd, in order: `CreateCoachInvitations.sql`, `CreateRefreshAndResetTokens.sql`, `AddRosterSoftDeleteAndAudit.sql`, `CreateGameLineups.sql`, `AddGameLineupAdminAmendments.sql`, `CreateCoachReminderDeliveries.sql`. Use an authorized SQL administrator through the private network; never enable public SQL access for deployment.
+1. Run on TipInProd, in order: `CreateCoachInvitations.sql`, `CreateRefreshAndResetTokens.sql`, `AddRosterSoftDeleteAndAudit.sql`, `CreateGameLineups.sql`, `AddGameLineupAdminAmendments.sql`, `AddGameStatCorrections.sql`, `CreateCoachReminderDeliveries.sql`. Use an authorized SQL administrator through the private network; never enable public SQL access for deployment.
 2. Deploy the API; set `CoachApp:BaseUrl` to the coach site URL (invite and reset emails use it).
 3. Deploy the admin portal.
 4. Deploy `swa-tipin-coach-prod` with the manually confirmed `Deploy Coach Site Production` workflow on `main`. The workflow builds local OCR assets and sets `config.json` to the production API. The `coach.tipinscoring.com` CNAME points to `blue-rock-01c71a810.6.azurestaticapps.net`. Include the production Admin, GameView, and coach origins in the Function App's Azure CORS allowlist.

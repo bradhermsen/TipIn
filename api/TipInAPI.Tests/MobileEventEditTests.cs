@@ -190,6 +190,41 @@ namespace TipInAPI.Tests
                 (await mobile.UpdateGameEventForMobile(request, Guid.NewGuid(), "event")).StatusCode);
         }
 
+        [Fact]
+        public async Task CompleteGameRetryDoesNotDuplicateNotesOrScoresheet()
+        {
+            using var db = new TestDatabase();
+            using var services = CreateServices();
+            var email = new RecordingEmailService();
+            var mobile = new MobileGameManagerFunctions(
+                db.Factory, email, new EmptySummaryReportService(), null!, null!, null!);
+            var game = db.AddGame(db.HostTeamId, db.VisitorTeamId, 0, "In Progress");
+            var completionRequestId = Guid.NewGuid();
+            var payload = new
+            {
+                completionRequestId,
+                notes = "Finalization note",
+                emailDispatch = new
+                {
+                    to = new[] { "scores@example.com" },
+                    subject = "Final scoresheet"
+                }
+            };
+
+            var first = await mobile.CompleteGameForMobile(await Request(services, payload), game);
+            var retry = await mobile.CompleteGameForMobile(await Request(services, payload), game);
+
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+            Assert.Single(email.Messages);
+            using var conn = db.Factory.CreateConnection();
+            Assert.Equal("Finalization note",
+                conn.ExecuteScalar<string>("SELECT Notes FROM Games WHERE GameId=@game", new { game }));
+            Assert.Equal(1, conn.ExecuteScalar<int>(
+                "SELECT COUNT(*) FROM GameScoresheetDeliveries WHERE DeliveryId=@completionRequestId",
+                new { completionRequestId }));
+        }
+
         private static async Task<TestRequest> Request(IServiceProvider services, object body)
         {
             var request = new TestRequest(new TestContext(services));
@@ -219,6 +254,27 @@ namespace TipInAPI.Tests
             public Task UpdateAsync(Guid id, TeamCreateUpdateDto dto) => throw new NotSupportedException();
             public Task DeleteAsync(Guid id) => throw new NotSupportedException();
             public Task<IEnumerable<Team>> GetTeamsByOrganizationAsync(Guid organizationId) => throw new NotSupportedException();
+        }
+
+        private sealed class RecordingEmailService : IEmailService
+        {
+            public List<EmailSendRequest> Messages { get; } = new();
+            public Task SendAsync(EmailSendRequest request)
+            {
+                Messages.Add(request);
+                return Task.CompletedTask;
+            }
+            public Task<EmailServerSettings> GetSettingsAsync(bool includeSecret = false) => throw new NotSupportedException();
+            public Task<EmailServerSettings> SaveSettingsAsync(EmailServerSettings settings) => throw new NotSupportedException();
+            public Task<IReadOnlyList<MediaOutletRecipient>> GetMediaOutletsAsync() => throw new NotSupportedException();
+            public Task<IReadOnlyList<MediaOutletRecipient>> SaveMediaOutletsAsync(IEnumerable<MediaOutletRecipient> outlets) => throw new NotSupportedException();
+        }
+
+        private sealed class EmptySummaryReportService : IGameSummaryReportService
+        {
+            public Task<GameSummaryReport?> BuildReportAsync(Guid gameId) => Task.FromResult<GameSummaryReport?>(null);
+            public byte[] BuildPdf(GameSummaryReport report) => throw new NotSupportedException();
+            public string BuildEmailBody(GameSummaryReport report) => throw new NotSupportedException();
         }
 
         private static ServiceProvider CreateServices()

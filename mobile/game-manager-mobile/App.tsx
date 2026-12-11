@@ -102,6 +102,7 @@ type DebugPayload = Record<string, unknown>;
 type SyncState = "up_to_date" | "syncing" | "queued" | "error";
 
 type CompleteGamePayload = {
+  completionRequestId: string;
   notes: string;
   suspensionNotes: Array<{
     eventRef: string;
@@ -919,6 +920,20 @@ function isGuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
+}
+
+function createCompletionRequestId() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (character) => {
+    const random = Math.floor(Math.random() * 16);
+    const value = character === "x" ? random : (random & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+function ensureCompletionRequestId(payload: CompleteGamePayload) {
+  return isGuid(payload.completionRequestId)
+    ? payload
+    : { ...payload, completionRequestId: createCompletionRequestId() };
 }
 
 function parseClockToSeconds(mmss: string): number {
@@ -4856,16 +4871,16 @@ export default function App() {
 
       const unsent: PendingFinalizeRequest[] = [];
       for (const request of queued) {
+        const payload = ensureCompletionRequestId(request.payload);
         try {
           const completion = await postCompletePayloadToBackend(
             request.gameId,
-            request.payload,
+            payload,
           );
           if (completion?.emailRequested && !completion?.emailSent) {
-            unsent.push({
-              ...request,
-              attempts: request.attempts + 1,
-              lastError:
+            trace("finalize.offline.email.failed", {
+              gameId: request.gameId,
+              message:
                 completion?.emailError ??
                 "Finalized but scoresheet email send failed.",
             });
@@ -4874,6 +4889,7 @@ export default function App() {
           const message = err instanceof Error ? err.message : String(err);
           unsent.push({
             ...request,
+            payload,
             attempts: request.attempts + 1,
             lastError: message,
           });
@@ -8485,6 +8501,7 @@ export default function App() {
     });
 
     return {
+      completionRequestId: createCompletionRequestId(),
       notes: notesBlocks.join("\n"),
       suspensionNotes: suspensionNoteEntries,
       shotSummary: {
@@ -8544,8 +8561,8 @@ export default function App() {
     setEmailDeliveryMessage("");
     setIsFinalizingGame(true);
 
+    const completePayload = buildCompleteGamePayload();
     try {
-      const completePayload = buildCompleteGamePayload();
       await flushAllOfflineQueues();
 
       const [queuedGoals, queuedShots, queuedPenalties, queuedGoalies] =
@@ -8607,7 +8624,7 @@ export default function App() {
         try {
           await queuePendingFinalizeRequest(
             nextGame.gameId,
-            buildCompleteGamePayload(),
+            completePayload,
             message,
           );
           setEmailDeliveryStatus("queued");

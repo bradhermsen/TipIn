@@ -108,3 +108,43 @@ test("Major penalties do not require finalization notes or review", () => {
   assert.equal(properties.affectsManpower, "true");
   assert.equal(properties.goalExpiration, '"none"');
 });
+
+test("confirmed finalization clears the queue when scoresheet delivery fails", async () => {
+  const savedQueues = [];
+  const context = load(
+    [
+      "isGuid",
+      "createCompletionRequestId",
+      "ensureCompletionRequestId",
+      "flushPendingFinalizeQueue",
+    ],
+    {
+      getPendingFinalizeRequests: async () => [
+        {
+          gameId: "game-1",
+          payload: { notes: "Final notes" },
+          queuedAtIso: "2026-12-11T00:00:00Z",
+          attempts: 1,
+        },
+      ],
+      postCompletePayloadToBackend: async (_gameId, payload) => {
+        assert.match(
+          payload.completionRequestId,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        );
+        return {
+          emailRequested: true,
+          emailSent: false,
+          emailError: "SMTP unavailable",
+        };
+      },
+      savePendingFinalizeRequests: async (items) => savedQueues.push(items),
+      trace: () => {},
+      setSyncState: () => {},
+    },
+  );
+
+  await context.flushPendingFinalizeQueue();
+
+  assert.deepEqual(JSON.parse(JSON.stringify(savedQueues)), [[]]);
+});
