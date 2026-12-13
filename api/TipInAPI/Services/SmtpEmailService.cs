@@ -6,6 +6,7 @@ using System.Net.Mail;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Dapper;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using TipInAPI.Infrastructure.Database;
 
@@ -448,12 +449,9 @@ namespace TipInAPI.Services
                 END;";
 
             const string addRecipientScopeSql = @"
-                IF COL_LENGTH('dbo.EmailMediaOutlets', 'RecipientScope') IS NULL
-                BEGIN
-                    ALTER TABLE dbo.EmailMediaOutlets
-                    ADD RecipientScope NVARCHAR(40) NOT NULL
-                        CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';
-                END;";
+                ALTER TABLE dbo.EmailMediaOutlets
+                ADD RecipientScope NVARCHAR(40) NOT NULL
+                    CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';";
 
             const string normalizeRecipientScopeSql = @"
                 UPDATE dbo.EmailMediaOutlets
@@ -461,7 +459,14 @@ namespace TipInAPI.Services
                 WHERE RecipientScope NOT IN ('GeneralVarsity', 'MshslBoysVarsity');";
 
             await conn.ExecuteAsync(createTablesSql);
-            await conn.ExecuteAsync(addRecipientScopeSql);
+            try
+            {
+                await conn.ExecuteAsync("SELECT TOP (0) RecipientScope FROM dbo.EmailMediaOutlets;");
+            }
+            catch (SqlException ex) when (ex.Number == 207)
+            {
+                await conn.ExecuteAsync(addRecipientScopeSql);
+            }
             await conn.ExecuteAsync(normalizeRecipientScopeSql);
         }
     }
