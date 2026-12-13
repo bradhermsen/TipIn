@@ -8,7 +8,8 @@ END;
 
 IF COL_LENGTH('dbo.EmailMediaOutlets', 'RecipientScope') IS NOT NULL
 BEGIN
-    UPDATE dbo.EmailMediaOutlets
-    SET RecipientScope = 'GeneralVarsity'
-    WHERE RecipientScope NOT IN ('GeneralVarsity', 'MshslBoysVarsity');
+    EXEC sys.sp_executesql N'
+        UPDATE dbo.EmailMediaOutlets
+        SET RecipientScope = ''GeneralVarsity''
+        WHERE RecipientScope NOT IN (''GeneralVarsity'', ''MshslBoysVarsity'');';
 END;

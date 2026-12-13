@@ -454,9 +454,10 @@ namespace TipInAPI.Services
                         CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';
                 END;
 
-                UPDATE dbo.EmailMediaOutlets
-                SET RecipientScope = 'GeneralVarsity'
-                WHERE RecipientScope NOT IN ('GeneralVarsity', 'MshslBoysVarsity');";
+                EXEC sys.sp_executesql N'
+                    UPDATE dbo.EmailMediaOutlets
+                    SET RecipientScope = ''GeneralVarsity''
+                    WHERE RecipientScope NOT IN (''GeneralVarsity'', ''MshslBoysVarsity'');';";
 
             await conn.ExecuteAsync(sql);
         }
