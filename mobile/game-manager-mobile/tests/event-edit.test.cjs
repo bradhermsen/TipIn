@@ -59,13 +59,26 @@ function editor(eventType = 'Penalty', fail = false) {
   const c = load(['saveEventEdit', 'findLinkedPenaltyPartner'], {
     eventEditModal: {
       event: original, teamId: 'home', playerId: 'new-player',
-      period: 1, timeInPeriod: '12:00', penaltyType: 'Minor', infraction: 'Tripping',
+      period: 1, clockRemaining: '05:00', timeInPeriod: '12:00',
+      penaltyType: 'Minor', infraction: 'Tripping',
       assist1Id: '', assist2Id: '', strength: 'Even Strength',
     },
     eventFeed: [original], session: { periodLength: '17', homeTeam: 'Home', awayTeam: 'Away' },
     homeTeamId: 'home', awayTeamId: 'away',
-    getPeriodLengthMinutes: () => 17, formatSecondsToClock: () => '12:00',
+    getPeriodLengthMinutes: () => 17,
+    parseClockToSeconds: value => {
+      const [minutes, seconds] = value.split(':').map(Number);
+      return minutes * 60 + seconds;
+    },
+    formatSecondsToClock: seconds =>
+      `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
     getSessionPeriodDurationSeconds: () => 17 * 60,
+    basicEventElapsedTime: (_periodLengthMinutes, clockRemaining) => {
+      const [minutes, seconds] = clockRemaining.split(':').map(Number);
+      if (seconds > 59 || minutes * 60 + seconds > 17 * 60) return null;
+      const elapsed = 17 * 60 - (minutes * 60 + seconds);
+      return `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+    },
     normalizePenaltyType: value => value,
     getPenaltyRule: () => ({ durationMinutes: 2 }), getPenaltyDurationMinutes: () => 2,
     findPlayerName: (_team, id) => id, shouldAffectManpower: () => true,
@@ -94,6 +107,28 @@ test('player edits persist first, retain event identity and running penalty time
   assert.equal(penalty.playerId, 'new-player');
   assert.equal(penalty.remainingSeconds, 37);
   assert.equal(calls.at(-1)[0], 'close');
+});
+
+test('goal and penalty edits convert clock remaining to elapsed event time', async () => {
+  for (const type of ['Goal', 'Penalty']) {
+    const { c, calls } = editor(type);
+    await c.saveEventEdit();
+    assert.equal(calls[0][0], 'backend');
+    assert.equal(calls[0][1].timeInPeriod, '12:00');
+  }
+});
+
+test('event clock remaining uses the supplied regulation or overtime duration', () => {
+  const c = load(['eventClockRemaining'], {
+    parseClockToSeconds: value => {
+      const [minutes, seconds] = value.split(':').map(Number);
+      return minutes * 60 + seconds;
+    },
+    formatSecondsToClock: seconds =>
+      `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
+  });
+  assert.equal(c.eventClockRemaining(17 * 60, '02:30'), '14:30');
+  assert.equal(c.eventClockRemaining(5 * 60, '01:15'), '03:45');
 });
 
 test('failed edits leave local events and penalties untouched and keep the editor open', async () => {

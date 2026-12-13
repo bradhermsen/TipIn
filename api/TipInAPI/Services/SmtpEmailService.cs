@@ -118,7 +118,8 @@ namespace TipInAPI.Services
             const string sql = @"
                 SELECT
                     OutletName AS Name,
-                    Email
+                    Email,
+                    RecipientScope AS Scope
                 FROM dbo.EmailMediaOutlets
                 WHERE IsActive = 1
                 ORDER BY SortOrder, OutletName, Email;";
@@ -129,7 +130,10 @@ namespace TipInAPI.Services
                 .Select(row => new MediaOutletRecipient
                 {
                     Name = (row.Name ?? string.Empty).Trim(),
-                    Email = row.Email.Trim()
+                    Email = row.Email.Trim(),
+                    Scope = MediaOutletScopes.IsSupported(row.Scope)
+                        ? row.Scope
+                        : MediaOutletScopes.GeneralVarsity
                 })
                 .ToList();
         }
@@ -144,10 +148,15 @@ namespace TipInAPI.Services
                 .Select(item => new MediaOutletRecipient
                 {
                     Name = (item.Name ?? string.Empty).Trim(),
-                    Email = item.Email.Trim()
+                    Email = item.Email.Trim(),
+                    Scope = MediaOutletScopes.IsSupported(item.Scope)
+                        ? item.Scope
+                        : MediaOutletScopes.GeneralVarsity
                 })
                 .Where(item => item.Email.Length > 0)
-                .GroupBy(item => item.Email, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(
+                    item => $"{item.Scope}\n{item.Email}",
+                    StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First())
                 .ToList();
 
@@ -161,6 +170,7 @@ namespace TipInAPI.Services
                     MediaOutletId,
                     OutletName,
                     Email,
+                    RecipientScope,
                     IsActive,
                     SortOrder,
                     CreatedAt,
@@ -171,6 +181,7 @@ namespace TipInAPI.Services
                     NEWID(),
                     @OutletName,
                     @Email,
+                    @Scope,
                     1,
                     @SortOrder,
                     SYSUTCDATETIME(),
@@ -187,6 +198,7 @@ namespace TipInAPI.Services
                             ? "Media Outlet"
                             : normalized[i].Name,
                         normalized[i].Email,
+                        normalized[i].Scope,
                         SortOrder = i + 1
                     },
                     tx);
@@ -426,12 +438,25 @@ namespace TipInAPI.Services
                         MediaOutletId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_EmailMediaOutlets PRIMARY KEY,
                         OutletName NVARCHAR(255) NOT NULL,
                         Email NVARCHAR(255) NOT NULL,
+                        RecipientScope NVARCHAR(40) NOT NULL
+                            CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity',
                         IsActive BIT NOT NULL CONSTRAINT DF_EmailMediaOutlets_IsActive DEFAULT 1,
                         SortOrder INT NOT NULL CONSTRAINT DF_EmailMediaOutlets_SortOrder DEFAULT 0,
                         CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_EmailMediaOutlets_CreatedAt DEFAULT SYSUTCDATETIME(),
                         UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_EmailMediaOutlets_UpdatedAt DEFAULT SYSUTCDATETIME()
                     );
-                END;";
+                END;
+
+                IF COL_LENGTH('dbo.EmailMediaOutlets', 'RecipientScope') IS NULL
+                BEGIN
+                    ALTER TABLE dbo.EmailMediaOutlets
+                    ADD RecipientScope NVARCHAR(40) NOT NULL
+                        CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';
+                END;
+
+                UPDATE dbo.EmailMediaOutlets
+                SET RecipientScope = 'GeneralVarsity'
+                WHERE RecipientScope NOT IN ('GeneralVarsity', 'MshslBoysVarsity');";
 
             await conn.ExecuteAsync(sql);
         }

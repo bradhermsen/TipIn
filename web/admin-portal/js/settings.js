@@ -5,6 +5,8 @@ let levelsState = [];
 let conferencesState = [];
 let sectionsState = [];
 let settingsPageInitialized = false;
+const MEDIA_SCOPE_GENERAL = "GeneralVarsity";
+const MEDIA_SCOPE_MSHSL_BOYS_VARSITY = "MshslBoysVarsity";
 
 (function checkPermission() {
   if (!Auth.hasRole(window.ROLES.SuperAdmin, window.ROLES.OrgAdmin)) {
@@ -43,8 +45,10 @@ async function initSettingsPage() {
 function wireSettingsEvents() {
   const saveEmailBtn = document.getElementById("settings-save-email");
   const saveMediaBtn = document.getElementById("settings-save-media");
+  const saveMshslBoysVarsityBtn = document.getElementById("settings-save-mshsl-boys-varsity");
   const testBtn = document.getElementById("settings-test-send");
   const addMediaBtn = document.getElementById("media-outlet-add");
+  const addMshslBoysVarsityBtn = document.getElementById("mshsl-boys-varsity-add");
   const addLeagueBtn = document.getElementById("settings-add-league");
   const addGameTypeBtn = document.getElementById("settings-add-game-type");
   const addLevelBtn = document.getElementById("settings-add-level");
@@ -62,6 +66,11 @@ function wireSettingsEvents() {
       await saveMediaOutletsSettings();
     };
   }
+  if (saveMshslBoysVarsityBtn) {
+    saveMshslBoysVarsityBtn.onclick = async () => {
+      await saveMediaOutletsSettings("mshsl-boys-varsity");
+    };
+  }
 
   if (testBtn) {
     testBtn.onclick = async () => {
@@ -71,7 +80,20 @@ function wireSettingsEvents() {
 
   if (addMediaBtn) {
     addMediaBtn.onclick = () => {
-      addMediaOutlet();
+      addMediaOutlet(
+        MEDIA_SCOPE_GENERAL,
+        "media-outlet-name",
+        "media-outlet-email",
+      );
+    };
+  }
+  if (addMshslBoysVarsityBtn) {
+    addMshslBoysVarsityBtn.onclick = () => {
+      addMediaOutlet(
+        MEDIA_SCOPE_MSHSL_BOYS_VARSITY,
+        "mshsl-boys-varsity-name",
+        "mshsl-boys-varsity-email",
+      );
     };
   }
 
@@ -533,15 +555,20 @@ function normalizeMediaOutlets(outlets) {
   for (const item of outlets) {
     const name = String(item?.name ?? item?.Name ?? "").trim();
     const email = String(item?.email ?? item?.Email ?? "").trim();
+    const rawScope = String(item?.scope ?? item?.Scope ?? "").trim();
+    const scope = rawScope === MEDIA_SCOPE_MSHSL_BOYS_VARSITY
+      ? MEDIA_SCOPE_MSHSL_BOYS_VARSITY
+      : MEDIA_SCOPE_GENERAL;
     if (!email || !isValidEmail(email)) continue;
 
-    const key = email.toLowerCase();
+    const key = `${scope}:${email.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
     normalized.push({
       name: name || "Media Outlet",
       email,
+      scope,
     });
   }
 
@@ -549,18 +576,34 @@ function normalizeMediaOutlets(outlets) {
 }
 
 function renderMediaOutlets() {
-  const container = document.getElementById("media-outlet-list");
+  renderMediaOutletScope(
+    "media-outlet-list",
+    MEDIA_SCOPE_GENERAL,
+    "No general media outlet recipients configured.",
+  );
+  renderMediaOutletScope(
+    "mshsl-boys-varsity-list",
+    MEDIA_SCOPE_MSHSL_BOYS_VARSITY,
+    "No MSHSL Boys Varsity recipients configured.",
+  );
+}
+
+function renderMediaOutletScope(containerId, scope, emptyMessage) {
+  const container = document.getElementById(containerId);
   if (!container) return;
 
-  if (!mediaOutletsState.length) {
+  const scopedOutlets = mediaOutletsState
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.scope === scope);
+  if (!scopedOutlets.length) {
     container.innerHTML =
-      '<div class="settings-helper-text">No media outlet recipients configured.</div>';
+      `<div class="settings-helper-text">${escapeHtml(emptyMessage)}</div>`;
     return;
   }
 
-  const rows = mediaOutletsState
+  const rows = scopedOutlets
     .map(
-      (item, index) => `
+      ({ item, index }) => `
       <div class="settings-media-row">
         <div class="settings-media-meta">
           <div class="settings-media-line">
@@ -590,9 +633,9 @@ function renderMediaOutlets() {
   });
 }
 
-function addMediaOutlet() {
-  const nameInput = document.getElementById("media-outlet-name");
-  const emailInput = document.getElementById("media-outlet-email");
+function addMediaOutlet(scope, nameInputId, emailInputId) {
+  const nameInput = document.getElementById(nameInputId);
+  const emailInput = document.getElementById(emailInputId);
   const name = String(nameInput?.value || "").trim();
   const email = String(emailInput?.value || "").trim();
 
@@ -608,7 +651,9 @@ function addMediaOutlet() {
 
   const normalizedEmail = email.toLowerCase();
   const exists = mediaOutletsState.some(
-    (item) => String(item.email || "").toLowerCase() === normalizedEmail,
+    (item) =>
+      item.scope === scope &&
+      String(item.email || "").toLowerCase() === normalizedEmail,
   );
 
   if (exists) {
@@ -619,6 +664,7 @@ function addMediaOutlet() {
   mediaOutletsState.push({
     name: name || "Media Outlet",
     email,
+    scope,
   });
 
   if (nameInput) nameInput.value = "";
@@ -845,12 +891,14 @@ async function saveEmailServerSettings() {
   }
 }
 
-async function saveMediaOutletsSettings() {
+async function saveMediaOutletsSettings(statusSection = "media") {
   const outlets = mediaOutletsState.map((item) => ({
     name: item.name,
     email: item.email,
+    scope: item.scope,
     Name: item.name,
     Email: item.email,
+    Scope: item.scope,
   }));
 
   const payload = {
@@ -859,12 +907,12 @@ async function saveMediaOutletsSettings() {
   };
 
   try {
-    setSectionSaveStatus("media", "Saving media recipients...", "working");
+    setSectionSaveStatus(statusSection, "Saving media recipients...", "working");
     const saved = await EmailSettingsApi.saveMediaOutlets(payload);
     mediaOutletsState = normalizeMediaOutlets(saved);
     renderMediaOutlets();
     notifySettings("Media outlet recipients saved", "success");
-    setSectionSaveStatus("media", "Media outlet recipients saved.", "success");
+    setSectionSaveStatus(statusSection, "Media outlet recipients saved.", "success");
 
     try {
       await loadEmailSettings();
@@ -874,7 +922,7 @@ async function saveMediaOutletsSettings() {
   } catch (error) {
     console.error("Failed to save media outlets", error);
     notifySettings("Failed to save media outlet recipients", "error");
-    setSectionSaveStatus("media", "Failed to save media recipients.", "error");
+    setSectionSaveStatus(statusSection, "Failed to save media recipients.", "error");
   }
 }
 

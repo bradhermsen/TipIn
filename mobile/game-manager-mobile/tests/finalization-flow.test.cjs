@@ -46,12 +46,13 @@ test("preparing finalization preserves the game and selects default recipients",
     setSendScoresheetError: (value) => calls.push(["error", value]),
     setStage: (value) => calls.push(["stage", value]),
     isVarsityLevelName: () => true,
-    nextGame: { levelName: "Varsity" },
+    nextGame: { gameId: "game", levelName: "Varsity" },
     session: { level: "Varsity" },
     mediaOutletRecipients: [],
-    fetchMediaOutlets: async () => [
-      { key: "media", email: "media@example.com" },
-    ],
+    fetchMediaOutlets: async (gameId) => {
+      calls.push(["media-game", gameId]);
+      return [{ key: "media", email: "media@example.com" }];
+    },
     setMediaOutletRecipients: (value) => calls.push(["media", value]),
     trace: () => {},
     coachEmailRecipients: [{ key: "coach" }],
@@ -64,6 +65,7 @@ test("preparing finalization preserves the game and selects default recipients",
   await context.prepareGameFinalization();
 
   assert.ok(calls.some(([type, value]) => type === "stage" && value === "finalizeGame"));
+  assert.ok(calls.some(([type, value]) => type === "media-game" && value === "game"));
   assert.deepEqual(
     JSON.parse(JSON.stringify(calls.find(([type]) => type === "recipients")[1])),
     { coach: true, custom: true, media: true, official: true },

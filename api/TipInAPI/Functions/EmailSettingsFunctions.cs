@@ -68,7 +68,8 @@ namespace TipInAPI.Functions
                 .Select(item => new MediaOutletRecipient
                 {
                     Name = (item.Name ?? string.Empty).Trim(),
-                    Email = (item.Email ?? string.Empty).Trim()
+                    Email = (item.Email ?? string.Empty).Trim(),
+                    Scope = NormalizeMediaScope(item.Scope)
                 })
                 .Where(item => !string.IsNullOrWhiteSpace(item.Email) && IsValidEmail(item.Email))
                 .ToList();
@@ -142,7 +143,8 @@ namespace TipInAPI.Functions
                 .Select(item => new MediaOutletRecipient
                 {
                     Name = (item.Name ?? string.Empty).Trim(),
-                    Email = (item.Email ?? string.Empty).Trim()
+                    Email = (item.Email ?? string.Empty).Trim(),
+                    Scope = NormalizeMediaScope(item.Scope)
                 })
                 .Where(item => !string.IsNullOrWhiteSpace(item.Email))
                 .ToList();
@@ -257,7 +259,16 @@ namespace TipInAPI.Functions
         {
             public string? Name { get; set; }
             public string? Email { get; set; }
+            public string? Scope { get; set; }
         }
+
+        private static string NormalizeMediaScope(string? scope) =>
+            string.Equals(
+                scope,
+                MediaOutletScopes.MshslBoysVarsity,
+                StringComparison.Ordinal)
+                ? MediaOutletScopes.MshslBoysVarsity
+                : MediaOutletScopes.GeneralVarsity;
 
         private class SendTestEmailRequest
         {

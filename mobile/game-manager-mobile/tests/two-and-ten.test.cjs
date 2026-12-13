@@ -361,7 +361,8 @@ test('editing one half propagates player and time to its partner but keeps infra
     const calls = { backend: [], final: null };
     const c = load(['saveEventEdit', 'findLinkedPenaltyPartner', 'formatSecondsToClock'], {
       eventEditModal: {
-        event: minor, teamId: 'away', period: 1, timeInPeriod: '07:00', playerId: 'p12',
+        event: minor, teamId: 'away', period: 1, clockRemaining: '10:00',
+        timeInPeriod: '07:00', playerId: 'p12',
         assist1Id: '', assist2Id: '', infraction: 'Cross Checking', penaltyType: 'Minor',
         strength: 'Even Strength', goalieOldName: '', goalieNewName: '', goalieChangeKind: 'change',
         ...edits,
@@ -371,6 +372,15 @@ test('editing one half propagates player and time to its partner but keeps infra
       homeTeamId: 'home', awayTeamId: 'away',
       getPeriodLengthMinutes: () => 17,
       getSessionPeriodDurationSeconds: () => 17 * 60,
+      basicEventElapsedTime: (_periodLengthMinutes, clockRemaining) => {
+        const [minutes, seconds] = clockRemaining.split(':').map(Number);
+        const elapsed = 17 * 60 - (minutes * 60 + seconds);
+        return `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+      },
+      parseClockToSeconds: value => {
+        const [minutes, seconds] = value.split(':').map(Number);
+        return minutes * 60 + seconds;
+      },
       normalizePenaltyType: value => value,
       getPenaltyRule: penaltyRuleStub,
       getPenaltyDurationMinutes: type => penaltyRuleStub(type).durationMinutes,
@@ -385,7 +395,7 @@ test('editing one half propagates player and time to its partner but keeps infra
     return { c, calls };
   }
 
-  const moved = editor({ playerId: 'p7', timeInPeriod: '06:30' });
+  const moved = editor({ playerId: 'p7', clockRemaining: '10:30' });
   await moved.c.saveEventEdit();
   assert.equal(moved.calls.backend.length, 2);
   const partner = moved.calls.final.find(e => e.localId === 'mis');
