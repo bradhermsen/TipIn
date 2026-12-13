@@ -6,7 +6,6 @@ using System.Net.Mail;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Dapper;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using TipInAPI.Infrastructure.Database;
 
@@ -118,12 +117,14 @@ namespace TipInAPI.Services
 
             const string sql = @"
                 SELECT
-                    OutletName AS Name,
-                    Email,
-                    RecipientScope AS Scope
-                FROM dbo.EmailMediaOutlets
-                WHERE IsActive = 1
-                ORDER BY SortOrder, OutletName, Email;";
+                    outlet.OutletName AS Name,
+                    outlet.Email,
+                    COALESCE(scope.RecipientScope, 'GeneralVarsity') AS Scope
+                FROM dbo.EmailMediaOutlets AS outlet
+                LEFT JOIN dbo.EmailMediaOutletScopes AS scope
+                    ON scope.MediaOutletId = outlet.MediaOutletId
+                WHERE outlet.IsActive = 1
+                ORDER BY outlet.SortOrder, outlet.OutletName, outlet.Email;";
 
             var rows = await conn.QueryAsync<MediaOutletRecipient>(sql);
             return rows
@@ -163,6 +164,7 @@ namespace TipInAPI.Services
 
             using var tx = conn.BeginTransaction();
 
+            await conn.ExecuteAsync("DELETE FROM dbo.EmailMediaOutletScopes;", transaction: tx);
             await conn.ExecuteAsync("DELETE FROM dbo.EmailMediaOutlets;", transaction: tx);
 
             const string insertSql = @"
@@ -171,7 +173,6 @@ namespace TipInAPI.Services
                     MediaOutletId,
                     OutletName,
                     Email,
-                    RecipientScope,
                     IsActive,
                     SortOrder,
                     CreatedAt,
@@ -179,28 +180,48 @@ namespace TipInAPI.Services
                 )
                 VALUES
                 (
-                    NEWID(),
+                    @MediaOutletId,
                     @OutletName,
                     @Email,
-                    @Scope,
                     1,
                     @SortOrder,
                     SYSUTCDATETIME(),
                     SYSUTCDATETIME()
                 );";
 
+            const string insertScopeSql = @"
+                INSERT INTO dbo.EmailMediaOutletScopes
+                (
+                    MediaOutletId,
+                    RecipientScope
+                )
+                VALUES
+                (
+                    @MediaOutletId,
+                    @Scope
+                );";
+
             for (var i = 0; i < normalized.Count; i++)
             {
+                var mediaOutletId = Guid.NewGuid();
                 await conn.ExecuteAsync(
                     insertSql,
                     new
                     {
+                        MediaOutletId = mediaOutletId,
                         OutletName = string.IsNullOrWhiteSpace(normalized[i].Name)
                             ? "Media Outlet"
                             : normalized[i].Name,
                         normalized[i].Email,
-                        normalized[i].Scope,
                         SortOrder = i + 1
+                    },
+                    tx);
+                await conn.ExecuteAsync(
+                    insertScopeSql,
+                    new
+                    {
+                        MediaOutletId = mediaOutletId,
+                        normalized[i].Scope
                     },
                     tx);
             }
@@ -439,8 +460,6 @@ namespace TipInAPI.Services
                         MediaOutletId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_EmailMediaOutlets PRIMARY KEY,
                         OutletName NVARCHAR(255) NOT NULL,
                         Email NVARCHAR(255) NOT NULL,
-                        RecipientScope NVARCHAR(40) NOT NULL
-                            CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity',
                         IsActive BIT NOT NULL CONSTRAINT DF_EmailMediaOutlets_IsActive DEFAULT 1,
                         SortOrder INT NOT NULL CONSTRAINT DF_EmailMediaOutlets_SortOrder DEFAULT 0,
                         CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_EmailMediaOutlets_CreatedAt DEFAULT SYSUTCDATETIME(),
@@ -448,26 +467,20 @@ namespace TipInAPI.Services
                     );
                 END;";
 
-            const string addRecipientScopeSql = @"
-                ALTER TABLE dbo.EmailMediaOutlets
-                ADD RecipientScope NVARCHAR(40) NOT NULL
-                    CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';";
-
-            const string normalizeRecipientScopeSql = @"
-                UPDATE dbo.EmailMediaOutlets
-                SET RecipientScope = 'GeneralVarsity'
-                WHERE RecipientScope NOT IN ('GeneralVarsity', 'MshslBoysVarsity');";
+            const string createRecipientScopesSql = @"
+                IF OBJECT_ID('dbo.EmailMediaOutletScopes', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.EmailMediaOutletScopes
+                    (
+                        MediaOutletId UNIQUEIDENTIFIER NOT NULL
+                            CONSTRAINT PK_EmailMediaOutletScopes PRIMARY KEY,
+                        RecipientScope NVARCHAR(40) NOT NULL
+                            CONSTRAINT DF_EmailMediaOutletScopes_RecipientScope DEFAULT 'GeneralVarsity'
+                    );
+                END;";
 
             await conn.ExecuteAsync(createTablesSql);
-            try
-            {
-                await conn.ExecuteAsync("SELECT TOP (0) RecipientScope FROM dbo.EmailMediaOutlets;");
-            }
-            catch (SqlException ex) when (ex.Number == 207)
-            {
-                await conn.ExecuteAsync(addRecipientScopeSql);
-            }
-            await conn.ExecuteAsync(normalizeRecipientScopeSql);
+            await conn.ExecuteAsync(createRecipientScopesSql);
         }
     }
 }
