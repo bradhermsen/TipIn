@@ -363,6 +363,7 @@ type EventEditModalState = {
   event: GameFeedEvent;
   teamId: string;
   period: number;
+  clockRemaining: string;
   timeInPeriod: string;
   playerId: string;
   assist1Id: string;
@@ -1217,10 +1218,14 @@ export function updateBasicClockPart(clock: string, part: "minutes" | "seconds",
   return part === "minutes" ? `${value}:${seconds}` : `${minutes}:${value}`;
 }
 
-function formatEventTimeInput(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 4);
-  if (digits.length <= 2) return digits;
-  return `${digits.slice(0, -2)}:${digits.slice(-2)}`;
+function eventClockRemaining(
+  periodDurationSeconds: number,
+  timeInPeriod: string,
+): string {
+  const elapsedSeconds = parseClockToSeconds(timeInPeriod);
+  return formatSecondsToClock(
+    Math.max(0, periodDurationSeconds - elapsedSeconds),
+  );
 }
 
 function extractUserIdFromAccessCode(code: string) {
@@ -6455,12 +6460,19 @@ export default function App() {
   }
 
   function openEventEditModal(event: GameFeedEvent) {
+    const periodDurationSeconds = session
+      ? getSessionPeriodDurationSeconds(session, event.period)
+      : 17 * 60;
     setEventEditModalError("");
     setEventEditModal({
       visible: true,
       event,
       teamId: event.teamId,
       period: event.period,
+      clockRemaining: eventClockRemaining(
+        periodDurationSeconds,
+        event.timeInPeriod,
+      ),
       timeInPeriod: event.timeInPeriod,
       playerId: event.playerId ?? "",
       assist1Id: event.assist1Id ?? "",
@@ -6486,26 +6498,46 @@ export default function App() {
   async function saveEventEdit() {
     if (!eventEditModal) return;
 
-    const timeMatch = eventEditModal.timeInPeriod
-      .trim()
-      .match(/^(\d{1,2}):([0-5]\d)$/);
-    if (!timeMatch) {
-      setEventEditModalError("Enter time in MM:SS format.");
-      return;
-    }
-    const eventTimeSeconds = Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
     const periodLengthSeconds = session
       ? getSessionPeriodDurationSeconds(session, eventEditModal.period)
       : 17 * 60;
-    if (eventTimeSeconds > periodLengthSeconds) {
-      setEventEditModalError(
-        `Time cannot exceed ${formatSecondsToClock(periodLengthSeconds)}.`,
-      );
-      return;
-    }
     if (eventEditModal.period < 1 || eventEditModal.period > 4) {
       setEventEditModalError("Select a valid period.");
       return;
+    }
+    const editsClockRemaining =
+      eventEditModal.event.eventType === "Goal" ||
+      eventEditModal.event.eventType === "Penalty";
+    let normalizedTimeInPeriod: string;
+    if (editsClockRemaining) {
+      const elapsed = basicEventElapsedTime(
+        periodLengthSeconds / 60,
+        eventEditModal.clockRemaining,
+      );
+      if (!elapsed) {
+        setEventEditModalError(
+          "Enter a valid clock time remaining (MM:SS) within the period length.",
+        );
+        return;
+      }
+      normalizedTimeInPeriod = elapsed;
+    } else {
+      const timeMatch = eventEditModal.timeInPeriod
+        .trim()
+        .match(/^(\d{1,2}):([0-5]\d)$/);
+      if (!timeMatch) {
+        setEventEditModalError("Enter time in MM:SS format.");
+        return;
+      }
+      const eventTimeSeconds =
+        Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
+      if (eventTimeSeconds > periodLengthSeconds) {
+        setEventEditModalError(
+          `Time cannot exceed ${formatSecondsToClock(periodLengthSeconds)}.`,
+        );
+        return;
+      }
+      normalizedTimeInPeriod = formatSecondsToClock(eventTimeSeconds);
     }
 
     if (eventEditModal.event.eventType === "Goal" && !eventEditModal.playerId) {
@@ -6521,7 +6553,7 @@ export default function App() {
       return;
     }
 
-    const normalizedTimeInPeriod = formatSecondsToClock(eventTimeSeconds);
+    const eventTimeSeconds = parseClockToSeconds(normalizedTimeInPeriod);
     const eventId = eventEditModal.event.localId;
     const nextEvents = eventFeed.map((event) => {
       if (event.localId !== eventId) return event;
@@ -7232,8 +7264,10 @@ export default function App() {
     }
   }
 
-  async function fetchMediaOutlets() {
-    const url = `${activeApiBase}/email/media-outlets-mobile`;
+  async function fetchMediaOutlets(gameId: string) {
+    const url =
+      `${activeApiBase}/games/${encodeURIComponent(gameId)}` +
+      "/email/media-outlets-mobile";
     trace("media-outlets.fetch.start", { url });
 
     const response = await fetch(url);
@@ -7449,7 +7483,7 @@ export default function App() {
         fetchRosterForTeam(awayId),
         fetchCoachesForTeam(homeId),
         fetchCoachesForTeam(awayId),
-        fetchMediaOutlets().catch(() => []),
+        game.gameId ? fetchMediaOutlets(game.gameId).catch(() => []) : [],
       ]);
 
       const startersInit: Record<string, string[]> = {
@@ -8252,7 +8286,10 @@ export default function App() {
     );
     let currentMediaRecipients = mediaOutletRecipients;
     try {
-      currentMediaRecipients = await fetchMediaOutlets();
+      if (!nextGame?.gameId) {
+        throw new Error("Game ID is required to load media recipients.");
+      }
+      currentMediaRecipients = await fetchMediaOutlets(nextGame.gameId);
       setMediaOutletRecipients(currentMediaRecipients);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -11467,29 +11504,39 @@ export default function App() {
                       </Pressable>
                     </View>
                     <View style={styles.twoColCell}>
-                      <Text style={styles.inputLabel}>Time (MM:SS)</Text>
-                      <TextInput
-                        style={styles.inputInline}
-                        value={eventEditModal.timeInPeriod}
-                        onChangeText={(timeInPeriod) =>
-                          setEventEditModal((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  timeInPeriod:
-                                    timeInPeriod.includes(":") &&
-                                    timeInPeriod.length <= 5
-                                      ? timeInPeriod
-                                      : formatEventTimeInput(timeInPeriod),
-                                }
-                              : prev,
-                          )
-                        }
-                        keyboardType="number-pad"
-                        maxLength={5}
-                        placeholder="00:00"
-                        placeholderTextColor="#66758d"
-                      />
+                      {eventEditModal.event.eventType === "Goal" ||
+                      eventEditModal.event.eventType === "Penalty" ? (
+                        <BasicEventTimeFields
+                          period={eventEditModal.period}
+                          clockRemaining={eventEditModal.clockRemaining}
+                          onPeriodChange={() => {}}
+                          onClockChange={(clockRemaining) =>
+                            setEventEditModal((prev) =>
+                              prev ? { ...prev, clockRemaining } : prev,
+                            )
+                          }
+                          showPeriod={false}
+                        />
+                      ) : (
+                        <>
+                          <Text style={styles.inputLabel}>
+                            Elapsed Time (MM:SS)
+                          </Text>
+                          <TextInput
+                            style={styles.inputInline}
+                            value={eventEditModal.timeInPeriod}
+                            onChangeText={(timeInPeriod) =>
+                              setEventEditModal((prev) =>
+                                prev ? { ...prev, timeInPeriod } : prev,
+                              )
+                            }
+                            keyboardType="number-pad"
+                            maxLength={5}
+                            placeholder="00:00"
+                            placeholderTextColor="#66758d"
+                          />
+                        </>
+                      )}
                     </View>
                   </View>
 
@@ -15707,20 +15754,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#4caf50",
     borderRadius: 8,
-    paddingVertical: 6,
+    minHeight: 54,
     alignItems: "center",
+    justifyContent: "center",
   },
   scoreboardActionPenalty: {
     backgroundColor: "#4a3800",
     borderWidth: 1,
     borderColor: "#FFB300",
     borderRadius: 8,
-    paddingVertical: 6,
+    minHeight: 54,
     alignItems: "center",
+    justifyContent: "center",
   },
   scoreboardActionText: {
     color: "#E8EDF5",
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: "800",
   },
   periodBreakdownCol: {

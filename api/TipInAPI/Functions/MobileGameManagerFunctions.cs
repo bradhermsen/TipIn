@@ -1021,13 +1021,99 @@ namespace TipInAPI.Functions
             var outlets = await _emailService.GetMediaOutletsAsync();
 
             var response = req.CreateResponse(HttpStatusCode.OK);
-            await response.WriteAsJsonAsync(outlets.Select(outlet => new
+            await response.WriteAsJsonAsync(outlets
+                .Where(outlet => string.Equals(
+                    outlet.Scope,
+                    MediaOutletScopes.GeneralVarsity,
+                    StringComparison.Ordinal))
+                .Select(outlet => new
             {
                 outlet.Name,
                 outlet.Email
             }));
             return response;
         }
+
+        [Function("GetGameMediaOutletsForMobile")]
+        public async Task<HttpResponseData> GetGameMediaOutletsForMobile(
+            [HttpTrigger(
+                AuthorizationLevel.Anonymous,
+                "get",
+                Route = "games/{gameId:guid}/email/media-outlets-mobile")]
+            HttpRequestData req,
+            Guid gameId)
+        {
+            using var conn = _connectionFactory.CreateConnection();
+            var classification = await conn.QueryFirstOrDefaultAsync<MediaGameClassification>(@"
+                SELECT
+                    lg.Name AS LeagueName,
+                    ht.TeamType,
+                    l.Name AS LevelName
+                FROM dbo.Games g
+                INNER JOIN dbo.Teams ht ON ht.Id = g.HomeTeamId
+                LEFT JOIN dbo.Organizations ho ON ho.OrganizationId = ht.OrganizationId
+                LEFT JOIN dbo.Leagues lg ON lg.Id = ho.LeagueId
+                LEFT JOIN dbo.Levels l ON l.Id = ht.LevelId
+                WHERE g.GameId = @GameId;",
+                new { GameId = gameId });
+            if (classification == null)
+            {
+                return req.CreateResponse(HttpStatusCode.NotFound);
+            }
+
+            var includeMshslBoysVarsity = IsMshslBoysVarsityGame(
+                classification.LeagueName,
+                classification.TeamType,
+                classification.LevelName);
+            var outlets = await _emailService.GetMediaOutletsAsync();
+            var eligible = SelectEligibleMediaOutlets(
+                    outlets,
+                    includeMshslBoysVarsity)
+                .Select(outlet => new
+                {
+                    outlet.Name,
+                    outlet.Email
+                });
+
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            await response.WriteAsJsonAsync(eligible);
+            return response;
+        }
+
+        public static IReadOnlyList<MediaOutletRecipient> SelectEligibleMediaOutlets(
+            IEnumerable<MediaOutletRecipient> outlets,
+            bool includeMshslBoysVarsity) =>
+            outlets
+                .Where(outlet =>
+                    string.Equals(
+                        outlet.Scope,
+                        MediaOutletScopes.GeneralVarsity,
+                        StringComparison.Ordinal) ||
+                    (includeMshslBoysVarsity &&
+                     string.Equals(
+                         outlet.Scope,
+                         MediaOutletScopes.MshslBoysVarsity,
+                         StringComparison.Ordinal)))
+                .GroupBy(outlet => outlet.Email, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .ToList();
+
+        public static bool IsMshslBoysVarsityGame(
+            string? leagueName,
+            string? teamType,
+            string? levelName) =>
+            string.Equals(
+                leagueName?.Trim(),
+                "MSHSL",
+                StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(
+                teamType?.Trim(),
+                "Boys",
+                StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(
+                levelName?.Trim(),
+                "Varsity",
+                StringComparison.OrdinalIgnoreCase);
 
         [Function("CreateGameGoalForMobile")]
         public async Task<HttpResponseData> CreateGameGoalForMobile(
@@ -2194,6 +2280,13 @@ namespace TipInAPI.Functions
         {
             public Guid TeamId { get; set; }
             public string Name { get; set; } = string.Empty;
+        }
+
+        private sealed class MediaGameClassification
+        {
+            public string? LeagueName { get; set; }
+            public string? TeamType { get; set; }
+            public string? LevelName { get; set; }
         }
 
         private class MobileNextGameDto

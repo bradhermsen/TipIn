@@ -617,7 +617,7 @@ window.PageContentRegistry["settings-email"] = () => `
   <div class="nf-card settings-card mt-4">
     <h3 class="section-header">Media Outlet Recipients</h3>
     <p class="settings-helper-text">
-      Add media contacts that should appear in the Game Manager Send Scoresheet recipient list.
+      Add general media contacts that should appear for Varsity games.
     </p>
 
     <div class="settings-grid settings-grid-media-input">
@@ -642,6 +642,36 @@ window.PageContentRegistry["settings-email"] = () => `
       <button id="settings-save-media" class="nf-btn nf-btn-primary" type="button">Save Media Recipients</button>
     </div>
     <div id="settings-media-save-status" class="settings-save-status" aria-live="polite"></div>
+  </div>
+
+  <div class="nf-card settings-card mt-4">
+    <h3 class="section-header">MSHSL Boys Varsity Recipients</h3>
+    <p class="settings-helper-text">
+      These contacts appear only when the home team is in the MSHSL league, has a Boys team type, and has a Varsity level.
+    </p>
+
+    <div class="settings-grid settings-grid-media-input">
+      <label class="settings-field">
+        <span>Recipient Name</span>
+        <input id="mshsl-boys-varsity-name" class="nf-input" type="text" placeholder="MSHSL Statistics" />
+      </label>
+
+      <label class="settings-field">
+        <span>Recipient Email</span>
+        <input id="mshsl-boys-varsity-email" class="nf-input" type="email" placeholder="statistics@example.com" />
+      </label>
+
+      <div class="settings-media-add-wrap">
+        <button id="mshsl-boys-varsity-add" class="nf-btn nf-btn-secondary" type="button">Add Recipient</button>
+      </div>
+    </div>
+
+    <div id="mshsl-boys-varsity-list" class="settings-media-list mt-3"></div>
+
+    <div class="settings-actions mt-3">
+      <button id="settings-save-mshsl-boys-varsity" class="nf-btn nf-btn-primary" type="button">Save MSHSL Boys Varsity Recipients</button>
+    </div>
+    <div id="settings-mshsl-boys-varsity-save-status" class="settings-save-status" aria-live="polite"></div>
   </div>
 
   <div class="nf-card settings-card mt-4">

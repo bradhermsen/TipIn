@@ -169,14 +169,10 @@ namespace TipInAPI.Services
             CancellationToken cancellationToken)
         {
             ValidateRequest(request);
-            var recipients = NormalizeRecipients(request.Recipients);
             var correctionId = Guid.NewGuid();
             int revision;
             int homeGoals;
             int awayGoals;
-            string homeTeamName;
-            string awayTeamName;
-            DateTime gameDateTime;
 
             using (var conn = _connectionFactory.CreateConnection())
             {
@@ -198,24 +194,6 @@ namespace TipInAPI.Services
                 if (!IsFinal(game.Status))
                 {
                     throw new GameStatCorrectionConflictException("Only finalized games can be corrected.");
-                }
-
-                var originalRecipientJson = await conn.QueryFirstOrDefaultAsync<string?>(Command(@"
-                    SELECT TOP 1 RecipientsJson
-                    FROM dbo.GameScoresheetDeliveries
-                    WHERE GameId = @GameId AND DeliveryType = 'Initial'
-                    ORDER BY RequestedAtUtc DESC;",
-                    new { GameId = gameId }, tx, cancellationToken));
-                var originalRecipients = ParseRecipients(originalRecipientJson);
-                if (originalRecipients.Count == 0)
-                {
-                    originalRecipients = ExtractEmails(game.Notes);
-                }
-                if (originalRecipients.Any(original =>
-                    !recipients.Contains(original, StringComparer.OrdinalIgnoreCase)))
-                {
-                    throw new GameStatCorrectionValidationException(
-                        "Original scoresheet recipients cannot be removed from a correction.");
                 }
 
                 revision = await conn.ExecuteScalarAsync<int>(Command(@"
@@ -266,7 +244,7 @@ namespace TipInAPI.Services
                          ChangeSummaryJson, NotificationStatus, CreatedAtUtc)
                     VALUES
                         (@CorrectionId, @GameId, @Revision, @ActorUserId, @Reason, @BeforeJson, @AfterJson,
-                         @ChangeSummaryJson, 'Pending', SYSUTCDATETIME());
+                         @ChangeSummaryJson, 'NotSent', SYSUTCDATETIME());
                     UPDATE dbo.Games SET UpdatedAt = SYSUTCDATETIME() WHERE GameId = @GameId;",
                     new
                     {
@@ -283,16 +261,42 @@ namespace TipInAPI.Services
 
                 homeGoals = request.Goals.Count(x => x.TeamId == game.HomeTeamId);
                 awayGoals = request.Goals.Count(x => x.TeamId == game.AwayTeamId);
-                homeTeamName = game.HomeTeamName ?? "Home";
-                awayTeamName = game.AwayTeamName ?? "Away";
-                gameDateTime = game.GameDateTime;
             }
 
-            var email = await SendCorrectionEmailAsync(
-                gameId, correctionId, actorUserId, revision, recipients,
-                homeTeamName, awayTeamName, gameDateTime, cancellationToken);
             return new GameStatCorrectionResultResponse(
-                correctionId, revision, homeGoals, awayGoals, recipients.Count > 0, email.EmailSent, email.EmailError);
+                correctionId, revision, homeGoals, awayGoals, false, false, null);
+        }
+
+        public async Task<GameStatCorrectionEmailResultResponse> SendEmailAsync(
+            Guid gameId,
+            Guid correctionId,
+            Guid actorUserId,
+            IReadOnlyList<string> recipients,
+            CancellationToken cancellationToken)
+        {
+            var normalizedRecipients = NormalizeRecipients(recipients);
+            var row = await LoadEmailContextAsync(gameId, correctionId, cancellationToken);
+            if (row.Revision != row.LatestRevision)
+            {
+                throw new GameStatCorrectionConflictException(
+                    "Only the latest saved correction can be sent.");
+            }
+
+            var originalRecipients = ParseRecipients(row.OriginalRecipientsJson);
+            if (originalRecipients.Count == 0)
+            {
+                originalRecipients = ExtractEmails(row.GameNotes);
+            }
+            if (originalRecipients.Any(original =>
+                !normalizedRecipients.Contains(original, StringComparer.OrdinalIgnoreCase)))
+            {
+                throw new GameStatCorrectionValidationException(
+                    "Original scoresheet recipients cannot be removed from an update.");
+            }
+
+            return await SendCorrectionEmailAsync(
+                gameId, correctionId, actorUserId, row.Revision, normalizedRecipients,
+                row.HomeTeamName, row.AwayTeamName, row.GameDateTime, cancellationToken);
         }
 
         public async Task<GameStatCorrectionEmailResultResponse> RetryEmailAsync(
@@ -301,26 +305,12 @@ namespace TipInAPI.Services
             Guid actorUserId,
             CancellationToken cancellationToken)
         {
-            using var conn = _connectionFactory.CreateConnection();
-            var row = await conn.QueryFirstOrDefaultAsync<RetryRow>(Command(@"
-                SELECT c.CorrectionId, c.Revision, c.Reason, g.GameDateTime,
-                       ht.Name AS HomeTeamName, at.Name AS AwayTeamName,
-                       (SELECT TOP 1 d.RecipientsJson
-                        FROM dbo.GameScoresheetDeliveries d
-                        WHERE d.CorrectionId = c.CorrectionId
-                        ORDER BY d.RequestedAtUtc DESC) AS RecipientsJson
-                FROM dbo.GameStatCorrections c
-                INNER JOIN dbo.Games g ON g.GameId = c.GameId
-                INNER JOIN dbo.Teams ht ON ht.Id = g.HomeTeamId
-                INNER JOIN dbo.Teams at ON at.Id = g.AwayTeamId
-                WHERE c.GameId = @GameId AND c.CorrectionId = @CorrectionId;",
-                new { GameId = gameId, CorrectionId = correctionId },
-                cancellationToken: cancellationToken));
-            if (row == null)
+            var row = await LoadEmailContextAsync(gameId, correctionId, cancellationToken);
+            if (row.Revision != row.LatestRevision)
             {
-                throw new KeyNotFoundException("Correction not found.");
+                throw new GameStatCorrectionConflictException(
+                    "Only the latest saved correction can be sent.");
             }
-
             var recipients = ParseRecipients(row.RecipientsJson);
             if (recipients.Count == 0)
             {
@@ -330,6 +320,36 @@ namespace TipInAPI.Services
             return await SendCorrectionEmailAsync(
                 gameId, correctionId, actorUserId, row.Revision, recipients,
                 row.HomeTeamName, row.AwayTeamName, row.GameDateTime, cancellationToken);
+        }
+
+        private async Task<RetryRow> LoadEmailContextAsync(
+            Guid gameId,
+            Guid correctionId,
+            CancellationToken cancellationToken)
+        {
+            using var conn = _connectionFactory.CreateConnection();
+            var row = await conn.QueryFirstOrDefaultAsync<RetryRow>(Command(@"
+                SELECT c.CorrectionId, c.Revision, c.Reason, g.GameDateTime, g.Notes AS GameNotes,
+                       ht.Name AS HomeTeamName, at.Name AS AwayTeamName,
+                       (SELECT MAX(latest.Revision)
+                        FROM dbo.GameStatCorrections latest
+                        WHERE latest.GameId = c.GameId) AS LatestRevision,
+                       (SELECT TOP 1 d.RecipientsJson
+                        FROM dbo.GameScoresheetDeliveries d
+                        WHERE d.CorrectionId = c.CorrectionId
+                        ORDER BY d.RequestedAtUtc DESC) AS RecipientsJson,
+                       (SELECT TOP 1 initial.RecipientsJson
+                        FROM dbo.GameScoresheetDeliveries initial
+                        WHERE initial.GameId = c.GameId AND initial.DeliveryType = 'Initial'
+                        ORDER BY initial.RequestedAtUtc DESC) AS OriginalRecipientsJson
+                FROM dbo.GameStatCorrections c
+                INNER JOIN dbo.Games g ON g.GameId = c.GameId
+                INNER JOIN dbo.Teams ht ON ht.Id = g.HomeTeamId
+                INNER JOIN dbo.Teams at ON at.Id = g.AwayTeamId
+                WHERE c.GameId = @GameId AND c.CorrectionId = @CorrectionId;",
+                new { GameId = gameId, CorrectionId = correctionId },
+                cancellationToken: cancellationToken));
+            return row ?? throw new KeyNotFoundException("Correction not found.");
         }
 
         private async Task<GameStatCorrectionEmailResultResponse> SendCorrectionEmailAsync(
@@ -699,7 +719,6 @@ namespace TipInAPI.Services
             {
                 throw new GameStatCorrectionValidationException("Correction reason must be between 10 and 500 characters.");
             }
-            NormalizeRecipients(request.Recipients);
             ValidateShots(request.HomeShots, "Home");
             ValidateShots(request.AwayShots, "Away");
             foreach (var goal in request.Goals)
@@ -1070,11 +1089,14 @@ namespace TipInAPI.Services
         {
             public Guid CorrectionId { get; set; }
             public int Revision { get; set; }
+            public int LatestRevision { get; set; }
             public string Reason { get; set; } = string.Empty;
             public DateTime GameDateTime { get; set; }
             public string HomeTeamName { get; set; } = string.Empty;
             public string AwayTeamName { get; set; } = string.Empty;
+            public string? GameNotes { get; set; }
             public string? RecipientsJson { get; set; }
+            public string? OriginalRecipientsJson { get; set; }
         }
     }
 }

@@ -89,12 +89,17 @@ namespace TipInAPI.DTOs
     {
         public required int ExpectedRevision { get; init; }
         public required string Reason { get; init; }
-        public required IReadOnlyList<string> Recipients { get; init; }
         public required IReadOnlyList<GameStatGoalResponse> Goals { get; init; }
         public required IReadOnlyList<GameStatPenaltyResponse> Penalties { get; init; }
         public required GameStatPeriodShotsResponse HomeShots { get; init; }
         public required GameStatPeriodShotsResponse AwayShots { get; init; }
         public required IReadOnlyList<GameStatGoalieResponse> Goalies { get; init; }
+    }
+
+    /// <summary>Recipients for a saved corrected scoresheet.</summary>
+    public sealed record SendGameStatCorrectionEmailRequest
+    {
+        public required IReadOnlyList<string> Recipients { get; init; }
     }
 
     /// <summary>Result of saving a finalized game statistic correction.</summary>

@@ -30,6 +30,17 @@ namespace TipInAPI.Services
     {
         public string Name { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;
+        public string Scope { get; set; } = MediaOutletScopes.GeneralVarsity;
+    }
+
+    public static class MediaOutletScopes
+    {
+        public const string GeneralVarsity = "GeneralVarsity";
+        public const string MshslBoysVarsity = "MshslBoysVarsity";
+
+        public static bool IsSupported(string? scope) =>
+            string.Equals(scope, GeneralVarsity, System.StringComparison.Ordinal) ||
+            string.Equals(scope, MshslBoysVarsity, System.StringComparison.Ordinal);
     }
 
     public class EmailAttachment
