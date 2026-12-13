@@ -412,7 +412,7 @@ namespace TipInAPI.Services
 
         private static async Task EnsureTablesAsync(IDbConnection conn)
         {
-            const string sql = @"
+            const string createTablesSql = @"
                 IF OBJECT_ID('dbo.EmailServerSettings', 'U') IS NULL
                 BEGIN
                     CREATE TABLE dbo.EmailServerSettings
@@ -445,21 +445,24 @@ namespace TipInAPI.Services
                         CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_EmailMediaOutlets_CreatedAt DEFAULT SYSUTCDATETIME(),
                         UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_EmailMediaOutlets_UpdatedAt DEFAULT SYSUTCDATETIME()
                     );
-                END;
+                END;";
 
+            const string addRecipientScopeSql = @"
                 IF COL_LENGTH('dbo.EmailMediaOutlets', 'RecipientScope') IS NULL
                 BEGIN
                     ALTER TABLE dbo.EmailMediaOutlets
                     ADD RecipientScope NVARCHAR(40) NOT NULL
                         CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';
-                END;
+                END;";
 
-                EXEC sys.sp_executesql N'
-                    UPDATE dbo.EmailMediaOutlets
-                    SET RecipientScope = ''GeneralVarsity''
-                    WHERE RecipientScope NOT IN (''GeneralVarsity'', ''MshslBoysVarsity'');';";
+            const string normalizeRecipientScopeSql = @"
+                UPDATE dbo.EmailMediaOutlets
+                SET RecipientScope = 'GeneralVarsity'
+                WHERE RecipientScope NOT IN ('GeneralVarsity', 'MshslBoysVarsity');";
 
-            await conn.ExecuteAsync(sql);
+            await conn.ExecuteAsync(createTablesSql);
+            await conn.ExecuteAsync(addRecipientScopeSql);
+            await conn.ExecuteAsync(normalizeRecipientScopeSql);
         }
     }
 }
