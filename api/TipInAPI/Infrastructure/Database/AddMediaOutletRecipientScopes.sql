@@ -1,15 +1,33 @@
-IF OBJECT_ID('dbo.EmailMediaOutlets', 'U') IS NOT NULL
-   AND COL_LENGTH('dbo.EmailMediaOutlets', 'RecipientScope') IS NULL
+IF OBJECT_ID('dbo.EmailMediaOutletScopes', 'U') IS NULL
 BEGIN
-    ALTER TABLE dbo.EmailMediaOutlets
-    ADD RecipientScope NVARCHAR(40) NOT NULL
-        CONSTRAINT DF_EmailMediaOutlets_RecipientScope DEFAULT 'GeneralVarsity';
+    CREATE TABLE dbo.EmailMediaOutletScopes
+    (
+        MediaOutletId UNIQUEIDENTIFIER NOT NULL
+            CONSTRAINT PK_EmailMediaOutletScopes PRIMARY KEY,
+        RecipientScope NVARCHAR(40) NOT NULL
+            CONSTRAINT DF_EmailMediaOutletScopes_RecipientScope DEFAULT 'GeneralVarsity'
+    );
 END;
 
 IF COL_LENGTH('dbo.EmailMediaOutlets', 'RecipientScope') IS NOT NULL
 BEGIN
     EXEC sys.sp_executesql N'
-        UPDATE dbo.EmailMediaOutlets
-        SET RecipientScope = ''GeneralVarsity''
-        WHERE RecipientScope NOT IN (''GeneralVarsity'', ''MshslBoysVarsity'');';
+        MERGE dbo.EmailMediaOutletScopes AS target
+        USING
+        (
+            SELECT
+                MediaOutletId,
+                CASE
+                    WHEN RecipientScope IN (''GeneralVarsity'', ''MshslBoysVarsity'')
+                        THEN RecipientScope
+                    ELSE ''GeneralVarsity''
+                END AS RecipientScope
+            FROM dbo.EmailMediaOutlets
+        ) AS source
+            ON source.MediaOutletId = target.MediaOutletId
+        WHEN MATCHED THEN
+            UPDATE SET RecipientScope = source.RecipientScope
+        WHEN NOT MATCHED THEN
+            INSERT (MediaOutletId, RecipientScope)
+            VALUES (source.MediaOutletId, source.RecipientScope);';
 END;
